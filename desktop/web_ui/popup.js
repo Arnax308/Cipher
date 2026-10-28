@@ -66,24 +66,35 @@ async function refresh() {
   showPane('list');
   pop.siteLoading = true;
   renderContext();
+  // The backend started reading the address bar when the hotkey fired; fetch it alongside the vault
+  let ctxDone = false;
+  const ctxPromise = api('/api/popup/context').catch(() => null).finally(() => { ctxDone = true; });
   try {
     pop.passwords = await api('/api/passwords');
   } catch (e) { pop.passwords = []; }
   if (token !== pop.token) return;
-  renderResults();
 
-  // URL resolution reads the browser's address bar over UI Automation, which can take a moment
-  try {
-    const ctx = await api('/api/popup/context');
-    if (token !== pop.token) return;
-    pop.site = siteFromContext(ctx);
-    pop.typed = { user: ctx.typed_user || '', pass: ctx.typed_pass || '' };
-  } catch (e) { /* no context */ }
-  pop.siteLoading = false;
-  renderContext();
-  pop.sel = 0;
+  const applyContext = (ctx) => {
+    if (ctx) {
+      pop.site = siteFromContext(ctx);
+      pop.typed = { user: ctx.typed_user || '', pass: ctx.typed_pass || '' };
+    }
+    pop.siteLoading = false;
+    pop.sel = 0;
+    renderContext();
+    renderResults();
+  };
+  // Usually the site is known within a few ms; wait briefly so the list renders once instead of jumping
+  const quick = await Promise.race([ctxPromise, sleep(250).then(() => undefined)]);
+  if (token !== pop.token) return;
+  if (ctxDone) { applyContext(quick); return; }
   renderResults();
+  const ctx = await ctxPromise;
+  if (token !== pop.token) return;
+  applyContext(ctx);
 }
+
+const sleep = ms => new Promise(r => setTimeout(r, ms));
 
 function renderContext() {
   const el = $('#context');

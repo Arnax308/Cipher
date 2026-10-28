@@ -6,12 +6,13 @@ user was working in becomes the AutoFill target.
 """
 import ctypes
 import logging
+import os
 import threading
 import time
+from concurrent.futures import ThreadPoolExecutor
 from ctypes import wintypes
 
 import keyboard
-from pywinauto import application
 
 logger = logging.getLogger(__name__)
 
@@ -212,6 +213,117 @@ def force_foreground(hwnd) -> bool:
     return user32.GetForegroundWindow() == hwnd
 
 
+# ── Browser URL resolution ──
+# Reads the address bar through UI Automation directly (one FindAll over the window's Edit controls)
+# instead of pywinauto's Python-side tree walk, whose lookups retried for 5 s on every miss.
+_BROWSER_EXES = {
+    "chrome.exe", "msedge.exe", "brave.exe", "opera.exe", "opera_gx.exe", "vivaldi.exe", "chromium.exe",
+    "thorium.exe", "arc.exe", "firefox.exe", "librewolf.exe", "waterfox.exe", "floorp.exe", "zen.exe",
+}
+# Locale-independent markers: Chromium's omnibox class ('OmniboxViewViews', Brave: 'BraveOmniboxViewViews')
+# and Firefox's URL bar automation id; English names are only a last resort.
+_ADDRESS_BAR_NAMES = {"Address and search bar", "Search or enter address", "Search with Google or enter address"}
+
+
+def _process_exe(pid: int) -> str:
+    handle = kernel32.OpenProcess(0x1000, False, pid)  # PROCESS_QUERY_LIMITED_INFORMATION
+    if not handle:
+        return ""
+    try:
+        size = wintypes.DWORD(1024)
+        buf = ctypes.create_unicode_buffer(size.value)
+        if kernel32.QueryFullProcessImageNameW(handle, 0, buf, ctypes.byref(size)):
+            return os.path.basename(buf.value).lower()
+        return ""
+    finally:
+        kernel32.CloseHandle(handle)
+
+
+class UrlResolver:
+    """Resolves the URL shown in a browser window. All UI Automation calls run on one worker thread
+    (COM objects stay in their apartment), and the address-bar element is cached per window so a
+    repeat lookup is a single property read."""
+
+    def __init__(self):
+        self._pool = ThreadPoolExecutor(max_workers=1, thread_name_prefix="valtr-uia", initializer=self._init_thread)
+        self._uia = None
+        self._mod = None
+        self._elements = {}  # hwnd -> address bar IUIAutomationElement
+
+    def _init_thread(self):
+        import comtypes
+        import comtypes.client
+        try:
+            comtypes.CoInitializeEx(comtypes.COINIT_MULTITHREADED)
+        except OSError:
+            pass  # COM already initialised on this thread
+        self._mod = comtypes.client.GetModule("UIAutomationCore.dll")
+        self._uia = comtypes.client.CreateObject(self._mod.CUIAutomation, interface=self._mod.IUIAutomation)
+
+    def warm_up(self):
+        """Pay the one-off COM / UI Automation start-up cost before the first hotkey press."""
+        self._pool.submit(lambda: None)
+
+    def submit(self, hwnd):
+        return self._pool.submit(self._resolve, hwnd)
+
+    def resolve(self, hwnd, timeout: float = 2.0) -> str:
+        try:
+            return self.submit(hwnd).result(timeout)
+        except Exception:
+            return ""
+
+    def _resolve(self, hwnd) -> str:
+        if not hwnd or not user32.IsWindow(hwnd) or _process_exe(_window_pid(hwnd)) not in _BROWSER_EXES:
+            return ""
+        element = self._elements.get(hwnd)
+        if element is not None:
+            try:
+                return self._normalise(self._value(element))
+            except Exception:
+                self._elements.pop(hwnd, None)  # browser rebuilt its toolbar; look it up again
+        try:
+            element = self._find_address_bar(hwnd)
+        except Exception as exc:
+            logger.debug(f"UIA lookup failed: {exc}")
+            return ""
+        if element is None:
+            return ""
+        self._elements = {h: e for h, e in self._elements.items() if user32.IsWindow(h)}
+        self._elements[hwnd] = element
+        try:
+            return self._normalise(self._value(element))
+        except Exception:
+            return ""
+
+    def _find_address_bar(self, hwnd):
+        m = self._mod
+        root = self._uia.ElementFromHandle(hwnd)
+        edits = root.FindAll(m.TreeScope_Descendants,
+                             self._uia.CreatePropertyCondition(m.UIA_ControlTypePropertyId, m.UIA_EditControlTypeId))
+        for i in range(edits.Length):
+            e = edits.GetElement(i)
+            if ((e.CurrentClassName or "").endswith("OmniboxViewViews")
+                    or e.CurrentAutomationId == "urlbar-input"
+                    or e.CurrentName in _ADDRESS_BAR_NAMES):
+                return e
+        return None
+
+    def _value(self, element) -> str:
+        pattern = element.GetCurrentPattern(self._mod.UIA_ValuePatternId)
+        return pattern.QueryInterface(self._mod.IUIAutomationValuePattern).CurrentValue or ""
+
+    @staticmethod
+    def _normalise(url: str) -> str:
+        url = url.strip()
+        if not url or " " in url or "." not in url:
+            return ""  # empty, or the user is typing a search query
+        return url if "://" in url else "https://" + url
+
+
+url_resolver = UrlResolver()
+
+
 class DesktopIntegration:
     def __init__(self):
         self.target_hwnd = 0
@@ -219,7 +331,7 @@ class DesktopIntegration:
         self.typed_user = ""
         self.typed_pass = ""
         self.captured_at = 0.0
-        self._url_cache = {}  # hwnd -> (title, url)
+        self._url_future = None  # URL lookup started by capture_target
         self._lock = threading.Lock()
 
     def start_listener(self):
@@ -251,47 +363,29 @@ class DesktopIntegration:
             self.typed_user = user_cand
             self.typed_pass = pass_cand
             self.captured_at = time.time()
+            # Start reading the address bar now, while Electron is still showing the popup
+            self._url_future = url_resolver.submit(self.target_hwnd)
         return self.target_title
 
     def context(self):
-        """Return the captured context, resolving the browser URL (slow UIA call) on demand."""
+        """Return the captured context, including the URL lookup started at capture time."""
         with self._lock:
-            hwnd, title = self.target_hwnd, self.target_title
+            hwnd, future = self.target_hwnd, self._url_future
             data = {
-                "title": title,
+                "title": self.target_title,
                 "typed_user": self.typed_user,
                 "typed_pass": self.typed_pass,
                 "timestamp": self.captured_at,
             }
-        data["browser_url"] = self._resolve_url(hwnd, title) if hwnd else ""
+        url = ""
+        if future is not None:
+            try:
+                url = future.result(timeout=2.0)
+            except Exception:
+                url = ""
+        data["browser_url"] = url
         data["has_target"] = bool(hwnd)
         return data
-
-    def _resolve_url(self, hwnd, title):
-        cached = self._url_cache.get(hwnd)
-        if cached and cached[0] == title:
-            return cached[1]
-        url = self._get_browser_url(hwnd)
-        self._url_cache[hwnd] = (title, url)
-        if len(self._url_cache) > 32:
-            self._url_cache.pop(next(iter(self._url_cache)))
-        return url
-
-    def _get_browser_url(self, hwnd):
-        """Extract the URL from a Chromium/Firefox address bar via UI Automation. '' if not a browser."""
-        try:
-            win = application.Application(backend="uia").connect(handle=hwnd).window(handle=hwnd)
-            for name in ("Address and search bar", "Search or enter address",
-                         "Search with Google or enter address"):
-                try:
-                    url = win.child_window(title=name, control_type="Edit").get_value()
-                    if url:
-                        return url if url.startswith(('http://', 'https://')) else 'https://' + url
-                except Exception:
-                    continue
-        except Exception:
-            pass
-        return ""
 
     def autotype(self, username: str, password: str, submit: bool = True):
         """Type credentials into the captured target window. Returns (ok, message)."""

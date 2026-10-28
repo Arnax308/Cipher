@@ -13,7 +13,7 @@ import base64
 import database
 import encryption
 from ml_engine import ml_engine
-from desktop import desktop_agent, force_foreground
+from desktop import desktop_agent, force_foreground, url_resolver
 
 PORT = int(os.environ.get("VALTR_PORT", "5000"))
 
@@ -167,6 +167,7 @@ def startup():
         pass
     try:
         desktop_agent.start_listener()
+        url_resolver.warm_up()
     except Exception as e:
         print(f"Warning: Could not start keyboard listener: {e}")
 
