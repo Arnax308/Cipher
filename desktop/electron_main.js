@@ -1,261 +1,434 @@
-const { app, BrowserWindow, Tray, Menu, ipcMain, globalShortcut, shell } = require('electron');
+const { app, BrowserWindow, Tray, Menu, ipcMain, globalShortcut, shell, screen, clipboard, Notification } = require('electron');
 const path = require('path');
+const fs = require('fs');
 const http = require('http');
 const { spawn, execSync } = require('child_process');
+
+const PORT = 5000;
+const DEFAULT_HOTKEY = 'ctrl+shift+l';
+const STARTUP_REG_KEY = 'HKCU\\Software\\Microsoft\\Windows\\CurrentVersion\\Run';
+const STARTUP_REG_NAME = 'Valtr';
+const POPUP_WIDTH = 440;
+const POPUP_HEIGHT = 520;
 
 let mainWindow = null;
 let popupWindow = null;
 let tray = null;
 let pythonProcess = null;
-
-const BACKEND_URL = 'http://127.0.0.1:5000';
-const STARTUP_REG_KEY = 'HKCU\\Software\\Microsoft\\Windows\\CurrentVersion\\Run';
-const STARTUP_REG_NAME = 'Valtr';
+let backendRestarts = 0;
+let popupPosition = 'cursor';
+let hotkeyState = { hotkey: DEFAULT_HOTKEY, accelerator: null, ok: false, error: null, suspended: false };
+let resumeTimer = null;
+let trayHintShown = false;
 
 // Suppress harmless Windows GPU shader cache access warning logs
 app.commandLine.appendSwitch('disable-gpu-shader-disk-cache');
 
-function checkBackendReady(callback) {
-  http.get(`${BACKEND_URL}/api/status`, (res) => {
-    if (res.statusCode === 200) {
-      callback(true);
-    } else {
-      callback(false);
-    }
-  }).on('error', () => {
-    callback(false);
+// A second copy would fail to register the hotkey and fight over the backend; focus the first instead
+if (!app.requestSingleInstanceLock()) {
+  app.quit();
+} else {
+  app.on('second-instance', () => showMainWindow());
+  app.whenReady().then(onReady);
+}
+
+// ── BACKEND ──
+function api(method, route, body, timeoutMs = 4000) {
+  return new Promise((resolve, reject) => {
+    const payload = body === undefined ? null : JSON.stringify(body);
+    const req = http.request({
+      host: '127.0.0.1', port: PORT, path: route, method, timeout: timeoutMs,
+      headers: payload ? { 'Content-Type': 'application/json', 'Content-Length': Buffer.byteLength(payload) } : {}
+    }, (res) => {
+      let data = '';
+      res.on('data', chunk => { data += chunk; });
+      res.on('end', () => {
+        let json = null;
+        try { json = data ? JSON.parse(data) : null; } catch (e) { /* non-JSON */ }
+        resolve({ status: res.statusCode, ok: res.statusCode >= 200 && res.statusCode < 300, json });
+      });
+    });
+    req.on('timeout', () => req.destroy(new Error('timeout')));
+    req.on('error', reject);
+    if (payload) req.write(payload);
+    req.end();
   });
 }
 
-function startBackendServer() {
-  checkBackendReady((isReady) => {
-    if (isReady) {
-      console.log('Python FastAPI backend already running on 127.0.0.1:5000');
+function findPython() {
+  const candidates = [
+    process.env.VALTR_PYTHON,
+    path.join(process.env.LOCALAPPDATA || '', 'Python', 'pythoncore-3.14-64', 'python.exe'),
+  ].filter(Boolean);
+  for (const c of candidates) {
+    if (fs.existsSync(c)) return c;
+  }
+  return 'python';
+}
+
+async function startBackendServer() {
+  try {
+    const res = await api('GET', '/api/status', undefined, 1500);
+    if (res.ok) {
+      // A backend left over from an earlier session may still hold the key: always start locked
+      console.log(`Backend already running on 127.0.0.1:${PORT}`);
+      await api('POST', '/api/lock').catch(() => {});
       return;
     }
-    console.log('Starting Python FastAPI backend process...');
-    const pythonExe = 'C:\\Users\\arnav\\AppData\\Local\\Python\\pythoncore-3.14-64\\python.exe';
-    const scriptPath = path.join(__dirname, 'app.py');
-    pythonProcess = spawn(pythonExe, [scriptPath], {
-      cwd: __dirname,
-      detached: false,
-      stdio: 'ignore'
-    });
-    pythonProcess.on('error', (err) => {
-      console.error('Failed to start Python backend:', err);
-    });
+  } catch (e) { /* not running yet */ }
+
+  const logPath = path.join(__dirname, 'valtr_backend.log');
+  let logFd = 'ignore';
+  try { logFd = fs.openSync(logPath, 'a'); } catch (e) { /* logging is best effort */ }
+
+  const pythonExe = findPython();
+  console.log(`Starting backend with ${pythonExe}`);
+  pythonProcess = spawn(pythonExe, [path.join(__dirname, 'app.py')], {
+    cwd: __dirname,
+    env: { ...process.env, PYTHONUNBUFFERED: '1' },
+    windowsHide: true,
+    stdio: ['ignore', logFd, logFd]
+  });
+  pythonProcess.on('error', (err) => {
+    console.error('Failed to start Python backend:', err);
+    notify('Valtr backend failed to start', `Could not run ${pythonExe}. Set VALTR_PYTHON to your python.exe.`);
+  });
+  pythonProcess.on('exit', (code) => {
+    pythonProcess = null;
+    if (app.isQuitting) return;
+    console.error(`Backend exited with code ${code}`);
+    if (backendRestarts < 5) {
+      backendRestarts += 1;
+      setTimeout(startBackendServer, 1500);
+    } else {
+      notify('Valtr backend keeps crashing', `See ${logPath} for details.`);
+    }
+  });
+}
+
+async function waitForBackend(maxMs = 30000) {
+  const started = Date.now();
+  while (Date.now() - started < maxMs) {
+    try {
+      const res = await api('GET', '/api/status', undefined, 1500);
+      if (res.ok) return true;
+    } catch (e) { /* still booting */ }
+    await new Promise(r => setTimeout(r, 400));
+  }
+  return false;
+}
+
+function notify(title, body) {
+  try {
+    if (Notification.isSupported()) new Notification({ title, body, icon: path.join(__dirname, 'logo.png') }).show();
+  } catch (e) { /* notifications are optional */ }
+}
+
+// ── WINDOWS ──
+function secureWebPreferences() {
+  return {
+    preload: path.join(__dirname, 'preload.js'),
+    contextIsolation: true,
+    nodeIntegration: false,
+    sandbox: true,
+    // The UI is loaded from file:// and talks to the local API; the API has no CORS headers by design
+    webSecurity: false,
+    spellcheck: false
+  };
+}
+
+function lockDownNavigation(win) {
+  win.webContents.on('will-navigate', (e) => e.preventDefault());
+  win.webContents.setWindowOpenHandler(({ url }) => {
+    if (/^https?:\/\//.test(url)) shell.openExternal(url);
+    return { action: 'deny' };
   });
 }
 
 function createMainWindow() {
   mainWindow = new BrowserWindow({
-    width: 1200,
+    width: 1240,
     height: 820,
-    minWidth: 1000,
-    minHeight: 700,
+    minWidth: 960,
+    minHeight: 640,
     title: 'Valtr',
-    backgroundColor: '#0b1221',
+    backgroundColor: '#0c0d10',
     icon: path.join(__dirname, 'logo.png'),
-    webPreferences: {
-      nodeIntegration: true,
-      contextIsolation: false,
-      webSecurity: false
-    },
-    frame: true,
+    webPreferences: secureWebPreferences(),
+    autoHideMenuBar: true,
     show: false
   });
-
+  lockDownNavigation(mainWindow);
   mainWindow.loadFile(path.join(__dirname, 'web_ui', 'index.html'));
-
-  mainWindow.once('ready-to-show', () => {
-    // Lock vault on app startup to guarantee master password auth prompt
-    const req = http.request(`${BACKEND_URL}/api/lock`, { method: 'POST' });
-    req.on('error', () => {});
-    req.end();
-    mainWindow.show();
-  });
+  mainWindow.once('ready-to-show', () => mainWindow.show());
 
   mainWindow.on('close', (event) => {
-    if (!app.isQuitting) {
-      event.preventDefault();
-      mainWindow.hide();
+    if (app.isQuitting) return;
+    event.preventDefault();
+    mainWindow.hide();
+    if (!trayHintShown) {
+      trayHintShown = true;
+      notify('Valtr is still running', `Press ${prettyHotkey(hotkeyState.hotkey)} for quick access, or use the tray icon.`);
     }
-    return false;
   });
+  mainWindow.webContents.on('render-process-gone', () => {
+    if (!app.isQuitting) mainWindow.reload();
+  });
+}
+
+function showMainWindow() {
+  if (!mainWindow || mainWindow.isDestroyed()) createMainWindow();
+  if (mainWindow.isMinimized()) mainWindow.restore();
+  mainWindow.show();
+  mainWindow.focus();
 }
 
 function initPopupWindow() {
   if (popupWindow && !popupWindow.isDestroyed()) return;
 
   popupWindow = new BrowserWindow({
-    width: 420,
-    height: 520,
+    width: POPUP_WIDTH,
+    height: POPUP_HEIGHT,
     frame: false,
-    transparent: false,
+    transparent: true,
     resizable: false,
+    maximizable: false,
+    minimizable: false,
+    fullscreenable: false,
     alwaysOnTop: true,
     skipTaskbar: true,
-    backgroundColor: '#0a0f18',
+    show: false,
     icon: path.join(__dirname, 'logo.png'),
-    webPreferences: {
-      nodeIntegration: true,
-      contextIsolation: false,
-      webSecurity: false
-    },
-    show: false
+    webPreferences: secureWebPreferences()
   });
-
+  // 'screen-saver' level keeps the popup above full-screen apps and games
+  popupWindow.setAlwaysOnTop(true, 'screen-saver');
+  popupWindow.setVisibleOnAllWorkspaces(true);
+  lockDownNavigation(popupWindow);
   popupWindow.loadFile(path.join(__dirname, 'web_ui', 'popup.html'));
 
-  // Persistent popup: remains open when focus changes (e.g. clicking website textboxes).
-  // Closes only on explicit close button ('X'), ESC key, or after successful AutoFill execution.
-
-  popupWindow.on('closed', () => {
+  // Persistent popup: stays open when focus moves (e.g. clicking a website's login field).
+  // Closes on the close button, Esc, the hotkey while focused, or after a successful AutoFill.
+  popupWindow.webContents.on('render-process-gone', () => {
+    if (popupWindow && !popupWindow.isDestroyed()) popupWindow.destroy();
     popupWindow = null;
   });
+  popupWindow.on('closed', () => { popupWindow = null; });
 }
 
-function showPopupWindow() {
-  if (!popupWindow || popupWindow.isDestroyed()) {
-    initPopupWindow();
+function popupBounds() {
+  const cursor = screen.getCursorScreenPoint();
+  const { workArea } = screen.getDisplayNearestPoint(cursor);
+  const margin = 16;
+  let x;
+  let y;
+  switch (popupPosition) {
+    case 'center':
+      x = workArea.x + (workArea.width - POPUP_WIDTH) / 2;
+      y = workArea.y + (workArea.height - POPUP_HEIGHT) / 2.6;
+      break;
+    case 'top_left':
+      x = workArea.x + margin; y = workArea.y + margin; break;
+    case 'top_right':
+      x = workArea.x + workArea.width - POPUP_WIDTH - margin; y = workArea.y + margin; break;
+    case 'bottom_left':
+      x = workArea.x + margin; y = workArea.y + workArea.height - POPUP_HEIGHT - margin; break;
+    case 'bottom_right':
+      x = workArea.x + workArea.width - POPUP_WIDTH - margin; y = workArea.y + workArea.height - POPUP_HEIGHT - margin; break;
+    default:
+      x = cursor.x - POPUP_WIDTH / 2;
+      y = cursor.y + 18;
   }
+  x = Math.min(Math.max(x, workArea.x + margin), workArea.x + workArea.width - POPUP_WIDTH - margin);
+  y = Math.min(Math.max(y, workArea.y + margin), workArea.y + workArea.height - POPUP_HEIGHT - margin);
+  return { x: Math.round(x), y: Math.round(y), width: POPUP_WIDTH, height: POPUP_HEIGHT };
+}
 
-  // Get cursor position to place popup near it
-  const { screen } = require('electron');
-  const cursorPoint = screen.getCursorScreenPoint();
-  const display = screen.getDisplayNearestPoint(cursorPoint);
-  const { workArea } = display;
+function nativeHandle(win) {
+  const buf = win.getNativeWindowHandle();
+  return buf.length >= 8 ? Number(buf.readBigUInt64LE(0)) : buf.readUInt32LE(0);
+}
 
-  let x = cursorPoint.x - 180;
-  let y = cursorPoint.y - 50;
-  const popupWidth = 420;
-  const popupHeight = 520;
+async function showPopupWindow() {
+  initPopupWindow();
+  const win = popupWindow;
+  win.setBounds(popupBounds());
+  win.show();
+  win.focus();
+  win.webContents.send('popup-shown');
 
-  if (x + popupWidth > workArea.x + workArea.width) x = workArea.x + workArea.width - popupWidth - 10;
-  if (y + popupHeight > workArea.y + workArea.height) y = workArea.y + workArea.height - popupHeight - 10;
-  if (x < workArea.x) x = workArea.x + 10;
-  if (y < workArea.y) y = workArea.y + 10;
-
-  popupWindow.setPosition(Math.round(x), Math.round(y));
-
-  // SHOW INSTANTLY (0ms latency!)
-  popupWindow.show();
-  popupWindow.focus();
-
-  // Background call to Python context capture with live IPC forward to popup renderer
-  http.get(`${BACKEND_URL}/api/popup/prepare`, (res) => {
-    let body = '';
-    res.on('data', chunk => body += chunk);
-    res.on('end', () => {
-      try {
-        const ctx = JSON.parse(body);
-        if (popupWindow && !popupWindow.isDestroyed() && popupWindow.webContents) {
-          popupWindow.webContents.send('popup-context', ctx);
-        }
-      } catch (e) {}
-    });
-  }).on('error', () => {});
-
-  // Notify renderer popup view to focus search input and refresh
-  if (popupWindow.webContents) {
-    popupWindow.webContents.send('popup-shown');
+  // Windows blocks background processes from taking focus; ask the backend to force it
+  if (!win.isFocused()) {
+    try { await api('POST', '/api/popup/focus', { hwnd: nativeHandle(win) }, 1500); } catch (e) { /* best effort */ }
   }
+}
+
+function hidePopupWindow() {
+  if (popupWindow && !popupWindow.isDestroyed() && popupWindow.isVisible()) {
+    popupWindow.hide();
+    popupWindow.webContents.send('popup-hidden');
+  }
+}
+
+async function onHotkeyPressed() {
+  if (popupWindow && !popupWindow.isDestroyed() && popupWindow.isVisible() && popupWindow.isFocused()) {
+    hidePopupWindow();
+    return;
+  }
+  // Capture the window the user is in *before* the popup takes focus, so site detection and
+  // AutoFill target that window rather than the popup itself.
+  const ownPids = app.getAppMetrics().map(m => m.pid).concat(process.pid);
+  try {
+    await api('POST', '/api/popup/capture', { own_pids: ownPids }, 600);
+  } catch (e) { /* backend not up yet: the popup will say so */ }
+  showPopupWindow();
+}
+
+// ── GLOBAL HOTKEY ──
+const KEY_ALIASES = {
+  space: 'Space', tab: 'Tab', enter: 'Enter', return: 'Enter', backspace: 'Backspace', delete: 'Delete',
+  insert: 'Insert', home: 'Home', end: 'End', pageup: 'PageUp', pagedown: 'PageDown',
+  esc: 'Escape', escape: 'Escape', up: 'Up', down: 'Down', left: 'Left', right: 'Right', plus: 'Plus'
+};
+const MODIFIERS = { ctrl: 'CommandOrControl', control: 'CommandOrControl', alt: 'Alt', shift: 'Shift', win: 'Super', meta: 'Super', cmd: 'Super', super: 'Super' };
+
+function toAccelerator(str) {
+  const parts = String(str || '').toLowerCase().split('+').map(p => p.trim()).filter(Boolean);
+  if (!parts.length) return null;
+  const mods = [];
+  let key = null;
+  for (const p of parts) {
+    if (MODIFIERS[p]) {
+      if (!mods.includes(MODIFIERS[p])) mods.push(MODIFIERS[p]);
+    } else if (key) {
+      return null; // two non-modifier keys
+    } else if (/^[a-z0-9]$/.test(p)) {
+      key = p.toUpperCase();
+    } else if (/^f([1-9]|1[0-9]|2[0-4])$/.test(p)) {
+      key = p.toUpperCase();
+    } else if (/^numpad[0-9]$/.test(p)) {
+      key = 'num' + p.slice(6);
+    } else if (KEY_ALIASES[p]) {
+      key = KEY_ALIASES[p];
+    } else if (/^[\[\];',./\\`=\-]$/.test(p)) {
+      key = p;
+    } else {
+      return null;
+    }
+  }
+  if (!key) return null;
+  // Bare keys would hijack normal typing everywhere; F-keys are the only exception
+  if (!mods.length && !/^F\d+$/.test(key)) return null;
+  return [...mods, key].join('+');
+}
+
+function prettyHotkey(str) {
+  return String(str || '').split('+').map(p => p.length === 1 ? p.toUpperCase() : p.charAt(0).toUpperCase() + p.slice(1)).join('+');
+}
+
+function broadcastHotkeyState() {
+  for (const win of [mainWindow, popupWindow]) {
+    if (win && !win.isDestroyed()) win.webContents.send('hotkey-status', hotkeyState);
+  }
+  refreshTrayMenu();
+}
+
+function applyHotkey(hotkeyStr) {
+  clearTimeout(resumeTimer);
+  const accelerator = toAccelerator(hotkeyStr);
+  if (!accelerator) {
+    return { ...hotkeyState, attempted: hotkeyStr, attemptError: 'That shortcut is not supported. Use a modifier (Ctrl, Alt, Shift, Win) plus a key.' };
+  }
+  globalShortcut.unregisterAll();
+  let ok = false;
+  try {
+    ok = globalShortcut.register(accelerator, onHotkeyPressed);
+  } catch (err) {
+    ok = false;
+  }
+  hotkeyState = {
+    hotkey: hotkeyStr.toLowerCase(),
+    accelerator,
+    ok,
+    error: ok ? null : 'Another app already uses this shortcut.',
+    suspended: false
+  };
+  console.log(`Global hotkey [${accelerator}] registered: ${ok}`);
+  broadcastHotkeyState();
+  return hotkeyState;
+}
+
+function suspendHotkey() {
+  // Unregister while the settings recorder listens, so the current combo can be re-recorded.
+  // Auto-resume as a failsafe in case the renderer never reports back.
+  globalShortcut.unregisterAll();
+  hotkeyState = { ...hotkeyState, suspended: true };
+  clearTimeout(resumeTimer);
+  resumeTimer = setTimeout(() => applyHotkey(hotkeyState.hotkey), 20000);
+}
+
+async function loadSavedPopupConfig() {
+  if (!(await waitForBackend())) {
+    notify('Valtr backend is not responding', 'Quick access will work once the backend starts.');
+    return;
+  }
+  try {
+    const res = await api('GET', '/api/hotkey');
+    if (!res.ok || !res.json) return;
+    popupPosition = res.json.popup_position || 'cursor';
+    const saved = res.json.hotkey || DEFAULT_HOTKEY;
+    if (saved !== hotkeyState.hotkey || !hotkeyState.ok) {
+      const state = applyHotkey(saved);
+      if (!state.ok && saved !== DEFAULT_HOTKEY) applyHotkey(DEFAULT_HOTKEY);
+    }
+    if (!hotkeyState.ok) {
+      notify('Valtr quick-access hotkey unavailable', `${prettyHotkey(hotkeyState.hotkey)} is taken by another app. Pick a different one in Settings.`);
+    }
+  } catch (e) { /* keep the default */ }
+}
+
+// ── TRAY ──
+function refreshTrayMenu() {
+  if (!tray) return;
+  const label = hotkeyState.ok ? `Quick access (${prettyHotkey(hotkeyState.hotkey)})` : 'Quick access';
+  tray.setContextMenu(Menu.buildFromTemplate([
+    { label: 'Open Valtr', click: () => showMainWindow() },
+    { label, click: () => onHotkeyPressed() },
+    { type: 'separator' },
+    { label: 'Lock vault', click: () => lockVaultEverywhere() },
+    { type: 'separator' },
+    { label: 'Quit Valtr', click: () => { app.isQuitting = true; app.quit(); } }
+  ]));
 }
 
 function createTray() {
   try {
-    const iconPath = path.join(__dirname, 'logo.png');
-    tray = new Tray(iconPath);
-    const contextMenu = Menu.buildFromTemplate([
-      {
-        label: 'Open Valtr',
-        click: () => {
-          if (mainWindow) {
-            mainWindow.show();
-            mainWindow.focus();
-          }
-        }
-      },
-      {
-        label: 'Quick Access Popup',
-        click: () => {
-          showPopupWindow();
-        }
-      },
-      { type: 'separator' },
-      {
-        label: 'Quit',
-        click: () => {
-          app.isQuitting = true;
-          if (pythonProcess) {
-            pythonProcess.kill();
-          }
-          app.quit();
-        }
-      }
-    ]);
-    tray.setToolTip('Valtr - ML Password Manager');
-    tray.setContextMenu(contextMenu);
-    tray.on('double-click', () => {
-      if (mainWindow) {
-        mainWindow.show();
-        mainWindow.focus();
-      }
-    });
+    tray = new Tray(path.join(__dirname, 'logo.png'));
+    tray.setToolTip('Valtr');
+    tray.on('click', () => showMainWindow());
+    refreshTrayMenu();
   } catch (err) {
     console.error('Tray creation failed:', err);
   }
 }
 
-function formatShortcutForElectron(str) {
-  if (!str) return 'CommandOrControl+Shift+L';
-  return str.split('+')
-    .map(part => {
-      const p = part.trim().toLowerCase();
-      if (p === 'ctrl' || p === 'control') return 'CommandOrControl';
-      if (p === 'alt') return 'Alt';
-      if (p === 'shift') return 'Shift';
-      if (p === 'meta' || p === 'cmd' || p === 'win') return 'Super';
-      return p.toUpperCase();
-    })
-    .join('+');
-}
-
-function registerGlobalHotkey(hotkeyStr = 'ctrl+shift+l') {
-  try {
-    globalShortcut.unregisterAll();
-
-    // Sentinel: just unregister (used during hotkey recording so modifiers aren't swallowed)
-    if (hotkeyStr === '__unregister_all__') {
-      console.log('Global shortcuts temporarily unregistered for recording');
-      return;
-    }
-
-    const accelerator = formatShortcutForElectron(hotkeyStr);
-    const success = globalShortcut.register(accelerator, () => {
-      console.log('Global hotkey pressed:', accelerator);
-      showPopupWindow();
-    });
-    console.log(`Global hotkey registered [${accelerator}]:`, success);
-  } catch (err) {
-    console.error('Failed to register global hotkey:', err);
+async function lockVaultEverywhere() {
+  try { await api('POST', '/api/lock'); } catch (e) { /* backend down means locked anyway */ }
+  for (const win of [mainWindow, popupWindow]) {
+    if (win && !win.isDestroyed()) win.webContents.send('vault-locked');
   }
 }
 
-// ── STARTUP REGISTRY HELPERS (Issue 6 fix) ──
+// ── STARTUP REGISTRY HELPERS ──
 function getStartupBatPath() {
   return path.join(__dirname, 'Run-Valtr.bat');
 }
 
 function isStartupEnabled() {
   try {
-    const result = execSync(`reg query "${STARTUP_REG_KEY}" /v "${STARTUP_REG_NAME}"`, {
-      encoding: 'utf8',
-      windowsHide: true
-    });
+    const result = execSync(`reg query "${STARTUP_REG_KEY}" /v "${STARTUP_REG_NAME}"`, { encoding: 'utf8', windowsHide: true });
     return result.includes(STARTUP_REG_NAME);
   } catch (e) {
-    // Key doesn't exist
     return false;
   }
 }
@@ -263,69 +436,98 @@ function isStartupEnabled() {
 function setStartupEnabled(enabled) {
   try {
     if (enabled) {
-      const batPath = getStartupBatPath();
-      execSync(`reg add "${STARTUP_REG_KEY}" /v "${STARTUP_REG_NAME}" /t REG_SZ /d "\\"${batPath}\\"" /f`, {
-        encoding: 'utf8',
-        windowsHide: true
-      });
+      execSync(`reg add "${STARTUP_REG_KEY}" /v "${STARTUP_REG_NAME}" /t REG_SZ /d "\\"${getStartupBatPath()}\\"" /f`, { encoding: 'utf8', windowsHide: true });
     } else {
-      execSync(`reg delete "${STARTUP_REG_KEY}" /v "${STARTUP_REG_NAME}" /f`, {
-        encoding: 'utf8',
-        windowsHide: true
-      });
+      execSync(`reg delete "${STARTUP_REG_KEY}" /v "${STARTUP_REG_NAME}" /f`, { encoding: 'utf8', windowsHide: true });
     }
-    return isStartupEnabled();
   } catch (e) {
     console.error('Failed to update startup registry:', e);
-    return isStartupEnabled();
   }
+  return isStartupEnabled();
 }
 
-app.whenReady().then(() => {
+// ── IPC ──
+const clipboardTimers = new Map();
+
+function registerIpc() {
+  ipcMain.handle('get-startup-setting', () => isStartupEnabled());
+  ipcMain.handle('set-startup-setting', (_e, enabled) => setStartupEnabled(Boolean(enabled)));
+
+  ipcMain.handle('hotkey-get', () => hotkeyState);
+  ipcMain.handle('hotkey-suspend', () => { suspendHotkey(); return hotkeyState; });
+  ipcMain.handle('hotkey-resume', () => applyHotkey(hotkeyState.hotkey));
+  ipcMain.handle('hotkey-set', (_e, hotkey) => {
+    const previous = hotkeyState.hotkey;
+    const state = applyHotkey(String(hotkey || ''));
+    if (state.attemptError || !state.ok) {
+      const error = state.attemptError || state.error;
+      applyHotkey(previous);
+      return { ...hotkeyState, ok: false, error };
+    }
+    return state;
+  });
+  ipcMain.handle('popup-position-set', (_e, pos) => { popupPosition = String(pos || 'cursor'); return true; });
+
+  ipcMain.handle('copy-secret', (_e, text, clearAfterMs = 30000) => {
+    const value = String(text ?? '');
+    clipboard.writeText(value);
+    clearTimeout(clipboardTimers.get('secret'));
+    if (clearAfterMs > 0) {
+      clipboardTimers.set('secret', setTimeout(() => {
+        // Only clear if the user hasn't copied something else since
+        if (clipboard.readText() === value) clipboard.clear();
+      }, clearAfterMs));
+    }
+    return true;
+  });
+
+  ipcMain.handle('popup-close', () => { hidePopupWindow(); return true; });
+  ipcMain.handle('open-main', () => { hidePopupWindow(); showMainWindow(); return true; });
+  ipcMain.handle('lock-all', () => lockVaultEverywhere());
+
+  ipcMain.handle('autotype', async (_e, creds) => {
+    hidePopupWindow();
+    try {
+      const res = await api('POST', '/api/popup/autotype', {
+        username: String(creds?.username ?? ''),
+        password: String(creds?.password ?? ''),
+        submit: creds?.submit !== false
+      }, 15000);
+      if (res.ok) return { ok: true };
+      const message = res.json?.detail || 'AutoFill failed.';
+      showPopupWindow();
+      popupWindow?.webContents.send('popup-error', message);
+      return { ok: false, error: message };
+    } catch (e) {
+      showPopupWindow();
+      popupWindow?.webContents.send('popup-error', 'Backend not reachable.');
+      return { ok: false, error: 'Backend not reachable.' };
+    }
+  });
+}
+
+// ── LIFECYCLE ──
+async function onReady() {
   Menu.setApplicationMenu(null);
+  registerIpc();
   startBackendServer();
   createMainWindow();
   initPopupWindow();
   createTray();
-  registerGlobalHotkey('ctrl+shift+l');
-
-  // ── Startup Settings (registry-based) ──
-  ipcMain.handle('get-startup-setting', () => {
-    return isStartupEnabled();
-  });
-
-  ipcMain.handle('set-startup-setting', (event, openAtLogin) => {
-    return setStartupEnabled(Boolean(openAtLogin));
-  });
-
-  ipcMain.handle('set-global-hotkey', (event, hotkey) => {
-    registerGlobalHotkey(hotkey);
-    return true;
-  });
-
-  // ── Popup IPC ──
-  ipcMain.on('close-popup', () => {
-    if (popupWindow && !popupWindow.isDestroyed()) {
-      popupWindow.hide();
-    }
-  });
-
-  app.on('activate', () => {
-    if (BrowserWindow.getAllWindows().length === 0) {
-      createMainWindow();
-    }
-  });
-});
+  // Register the default immediately so the hotkey works while the backend boots
+  applyHotkey(DEFAULT_HOTKEY);
+  await loadSavedPopupConfig();
+}
 
 app.on('window-all-closed', () => {
-  if (process.platform !== 'darwin') {
-    // Keep backend alive in tray
-  }
+  // Keep running in the tray
+});
+
+app.on('will-quit', () => {
+  globalShortcut.unregisterAll();
 });
 
 app.on('before-quit', () => {
   app.isQuitting = true;
-  if (pythonProcess) {
-    pythonProcess.kill();
-  }
+  if (pythonProcess) pythonProcess.kill();
 });

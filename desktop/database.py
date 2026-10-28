@@ -6,18 +6,39 @@ from datetime import datetime
 BASE_DIR = os.path.dirname(os.path.abspath(__file__))
 DB_PATH = os.environ.get("VALTR_DB", os.path.join(BASE_DIR, "vault.db"))
 
+def _connect():
+    return sqlite3.connect(DB_PATH, timeout=10)
+
 def init_db():
-    conn = sqlite3.connect(DB_PATH)
+    conn = _connect()
     cursor = conn.cursor()
-    
-    # Table to store master password verification data
+
+    # Table to store master password verification data and settings
     cursor.execute('''
         CREATE TABLE IF NOT EXISTS config (
             key TEXT PRIMARY KEY,
             value TEXT
         )
     ''')
-    
+
+    # Table to store encrypted passwords (created before the column migrations below run)
+    cursor.execute('''
+        CREATE TABLE IF NOT EXISTS passwords (
+            id INTEGER PRIMARY KEY AUTOINCREMENT,
+            domain TEXT NOT NULL,
+            username TEXT NOT NULL,
+            encrypted_password TEXT NOT NULL,
+            nonce TEXT NOT NULL,
+            created_at TEXT NOT NULL,
+            updated_at TEXT NOT NULL,
+            ttl_days INTEGER,
+            strength_score REAL,
+            note_id INTEGER,
+            history TEXT DEFAULT '[]',
+            category TEXT DEFAULT NULL
+        )
+    ''')
+
     # Table to store secure notes
     cursor.execute('''
         CREATE TABLE IF NOT EXISTS notes (
@@ -43,65 +64,49 @@ def init_db():
             ip_address TEXT DEFAULT '127.0.0.1'
         )
     ''')
-    
-    # Try to add tags column to existing db if it was created before
-    try:
-        cursor.execute("ALTER TABLE notes ADD COLUMN tags TEXT DEFAULT '[]'")
-    except sqlite3.OperationalError:
-        pass
-        
-    try:
-        cursor.execute("ALTER TABLE notes ADD COLUMN is_hidden INTEGER DEFAULT 1")
-    except sqlite3.OperationalError:
-        pass
-        
-    try:
-        cursor.execute("ALTER TABLE passwords ADD COLUMN note_id INTEGER")
-    except sqlite3.OperationalError:
-        pass
-        
-    try:
-        cursor.execute("ALTER TABLE passwords ADD COLUMN history TEXT DEFAULT '[]'")
-    except sqlite3.OperationalError:
-        pass
 
-    try:
-        cursor.execute("ALTER TABLE passwords ADD COLUMN category TEXT DEFAULT NULL")
-    except sqlite3.OperationalError:
-        pass
-    
-    # Table to store encrypted passwords
-    cursor.execute('''
-        CREATE TABLE IF NOT EXISTS passwords (
-            id INTEGER PRIMARY KEY AUTOINCREMENT,
-            domain TEXT NOT NULL,
-            username TEXT NOT NULL,
-            encrypted_password TEXT NOT NULL,
-            nonce TEXT NOT NULL,
-            created_at TEXT NOT NULL,
-            updated_at TEXT NOT NULL,
-            ttl_days INTEGER,
-            strength_score REAL
-        )
-    ''')
-    
-    try:
-        cursor.execute('UPDATE passwords SET note_id = NULL WHERE note_id IS NOT NULL AND note_id NOT IN (SELECT id FROM notes)')
-    except sqlite3.OperationalError:
-        pass
-        
+    # Migrations for databases created by older versions
+    migrations = [
+        "ALTER TABLE notes ADD COLUMN tags TEXT DEFAULT '[]'",
+        "ALTER TABLE notes ADD COLUMN is_hidden INTEGER DEFAULT 1",
+        "ALTER TABLE passwords ADD COLUMN note_id INTEGER",
+        "ALTER TABLE passwords ADD COLUMN history TEXT DEFAULT '[]'",
+        "ALTER TABLE passwords ADD COLUMN category TEXT DEFAULT NULL",
+    ]
+    for stmt in migrations:
+        try:
+            cursor.execute(stmt)
+        except sqlite3.OperationalError:
+            pass
+
+    # Drop dangling note links left behind by deleted notes
+    cursor.execute('UPDATE passwords SET note_id = NULL WHERE note_id IS NOT NULL AND note_id NOT IN (SELECT id FROM notes)')
+
     conn.commit()
     conn.close()
 
+def wipe_all():
+    """Delete every record (used by vault reset)."""
+    conn = _connect()
+    conn.execute("DELETE FROM config")
+    conn.execute("DELETE FROM passwords")
+    conn.execute("DELETE FROM notes")
+    conn.execute("DELETE FROM security_logs")
+    conn.commit()
+    conn.close()
+
+def get_password_by_id(p_id: int):
+    return next((r for r in get_passwords() if r["id"] == p_id), None)
+
 def save_config(key: str, value: str):
-    conn = sqlite3.connect(DB_PATH)
+    conn = _connect()
     cursor = conn.cursor()
     cursor.execute('INSERT OR REPLACE INTO config (key, value) VALUES (?, ?)', (key, value))
     conn.commit()
     conn.close()
 
 def get_config(key: str):
-    conn = sqlite3.connect(DB_PATH)
+    conn = _connect()
     cursor = conn.cursor()
     cursor.execute('SELECT value FROM config WHERE key = ?', (key,))
     row = cursor.fetchone()
@@ -112,7 +117,7 @@ def is_vault_setup() -> bool:
     return get_config('salt') is not None
 
 def add_password(domain: str, username: str, enc_pass: str, nonce: str, ttl_days: int, strength_score: float, note_id: int = None, history: str = '[]', category: str = None):
-    conn = sqlite3.connect(DB_PATH)
+    conn = _connect()
     cursor = conn.cursor()
     now = datetime.now().isoformat()
     cursor.execute('''
@@ -122,27 +127,29 @@ def add_password(domain: str, username: str, enc_pass: str, nonce: str, ttl_days
     conn.commit()
     conn.close()
 
-def update_password(p_id: int, domain: str, username: str, enc_pass: str, nonce: str, ttl_days: int, strength_score: float, note_id: int = None, history: str = '[]', category: str = None):
-    conn = sqlite3.connect(DB_PATH)
+def update_password(p_id: int, domain: str, username: str, enc_pass: str, nonce: str, ttl_days: int, strength_score: float, note_id: int = None, history: str = '[]', category: str = None, password_changed: bool = True):
+    conn = _connect()
     cursor = conn.cursor()
-    now = datetime.now().isoformat()
     cursor.execute('''
-        UPDATE passwords 
-        SET domain = ?, username = ?, encrypted_password = ?, nonce = ?, updated_at = ?, ttl_days = ?, strength_score = ?, note_id = ?, history = ?, category = ?
+        UPDATE passwords
+        SET domain = ?, username = ?, encrypted_password = ?, nonce = ?, ttl_days = ?, strength_score = ?, note_id = ?, history = ?, category = ?
         WHERE id = ?
-    ''', (domain, username, enc_pass, nonce, now, ttl_days, strength_score, note_id, history, category, p_id))
+    ''', (domain, username, enc_pass, nonce, ttl_days, strength_score, note_id, history, category, p_id))
+    # updated_at is the rotation clock: only a new password restarts it, not a rename or re-tag
+    if password_changed:
+        cursor.execute('UPDATE passwords SET updated_at = ? WHERE id = ?', (datetime.now().isoformat(), p_id))
     conn.commit()
     conn.close()
 
 def delete_password(p_id: int):
-    conn = sqlite3.connect(DB_PATH)
+    conn = _connect()
     cursor = conn.cursor()
     cursor.execute('DELETE FROM passwords WHERE id = ?', (p_id,))
     conn.commit()
     conn.close()
 
 def get_passwords():
-    conn = sqlite3.connect(DB_PATH)
+    conn = _connect()
     cursor = conn.cursor()
     cursor.execute('SELECT id, domain, username, encrypted_password, nonce, created_at, updated_at, ttl_days, strength_score, note_id, history, category FROM passwords')
     rows = cursor.fetchall()
@@ -167,12 +174,12 @@ def get_passwords():
     return results
 
 def get_password_by_domain_user(domain: str, username: str):
-    conn = sqlite3.connect(DB_PATH)
+    conn = _connect()
     cursor = conn.cursor()
     cursor.execute('''
         SELECT id, encrypted_password, nonce, created_at, updated_at, ttl_days, strength_score, note_id, history, category 
         FROM passwords 
-        WHERE domain = ? AND username = ?
+        WHERE lower(domain) = lower(?) AND lower(username) = lower(?)
     ''', (domain, username))
     row = cursor.fetchone()
     conn.close()
@@ -193,9 +200,9 @@ def get_password_by_domain_user(domain: str, username: str):
 
 def get_categories():
     """Return list of distinct non-null categories from passwords."""
-    conn = sqlite3.connect(DB_PATH)
+    conn = _connect()
     cursor = conn.cursor()
-    cursor.execute('SELECT DISTINCT category FROM passwords WHERE category IS NOT NULL ORDER BY category')
+    cursor.execute("SELECT DISTINCT category FROM passwords WHERE category IS NOT NULL AND category != '' ORDER BY category")
     rows = cursor.fetchall()
     conn.close()
     return [r[0] for r in rows]
@@ -207,9 +214,9 @@ def delete_category_in_db(name: str):
     delete_tag_in_db(name)
 
 def rename_tag_in_db(old_name: str, new_name: str):
-    conn = sqlite3.connect(DB_PATH)
+    conn = _connect()
     cursor = conn.cursor()
-    cursor.execute('UPDATE passwords SET category = ? WHERE category = ?', (new_name, old_name))
+    cursor.execute('UPDATE passwords SET category = ? WHERE lower(category) = lower(?)', (new_name, old_name))
     cursor.execute('SELECT id, tags FROM notes')
     rows = cursor.fetchall()
     for n_id, tags_json in rows:
@@ -231,9 +238,9 @@ def rename_tag_in_db(old_name: str, new_name: str):
     conn.close()
 
 def delete_tag_in_db(name: str):
-    conn = sqlite3.connect(DB_PATH)
+    conn = _connect()
     cursor = conn.cursor()
-    cursor.execute('UPDATE passwords SET category = NULL WHERE category = ?', (name,))
+    cursor.execute('UPDATE passwords SET category = NULL WHERE lower(category) = lower(?)', (name,))
     cursor.execute('SELECT id, tags FROM notes')
     rows = cursor.fetchall()
     for n_id, tags_json in rows:
@@ -248,7 +255,7 @@ def delete_tag_in_db(name: str):
     conn.close()
 
 def add_note(title: str, enc_content: str, tags: str, nonce: str, is_hidden: bool = True):
-    conn = sqlite3.connect(DB_PATH)
+    conn = _connect()
     cursor = conn.cursor()
     now = datetime.now().isoformat()
     cursor.execute('''
@@ -261,7 +268,7 @@ def add_note(title: str, enc_content: str, tags: str, nonce: str, is_hidden: boo
     return note_id
 
 def update_note(n_id: int, title: str, enc_content: str, tags: str, nonce: str, is_hidden: bool = True):
-    conn = sqlite3.connect(DB_PATH)
+    conn = _connect()
     cursor = conn.cursor()
     now = datetime.now().isoformat()
     cursor.execute('''
@@ -273,7 +280,7 @@ def update_note(n_id: int, title: str, enc_content: str, tags: str, nonce: str, 
     conn.close()
 
 def delete_note(n_id: int):
-    conn = sqlite3.connect(DB_PATH)
+    conn = _connect()
     cursor = conn.cursor()
     cursor.execute('UPDATE passwords SET note_id = NULL WHERE note_id = ?', (n_id,))
     cursor.execute('DELETE FROM notes WHERE id = ?', (n_id,))
@@ -281,7 +288,7 @@ def delete_note(n_id: int):
     conn.close()
 
 def get_notes():
-    conn = sqlite3.connect(DB_PATH)
+    conn = _connect()
     cursor = conn.cursor()
     cursor.execute('SELECT id, title, encrypted_content, tags, nonce, created_at, updated_at, is_hidden FROM notes')
     rows = cursor.fetchall()
@@ -302,7 +309,7 @@ def get_notes():
     return results
 
 def get_note_by_title(title: str):
-    conn = sqlite3.connect(DB_PATH)
+    conn = _connect()
     cursor = conn.cursor()
     cursor.execute('''
         SELECT id, encrypted_content, tags, nonce, created_at, updated_at, is_hidden
@@ -324,7 +331,7 @@ def get_note_by_title(title: str):
     return None
 
 def add_security_log(event_type: str, description: str, severity: str = 'info'):
-    conn = sqlite3.connect(DB_PATH)
+    conn = _connect()
     cursor = conn.cursor()
     now = datetime.now().isoformat()
     cursor.execute('''
@@ -335,7 +342,7 @@ def add_security_log(event_type: str, description: str, severity: str = 'info'):
     conn.close()
 
 def get_security_logs(limit: int = 100):
-    conn = sqlite3.connect(DB_PATH)
+    conn = _connect()
     cursor = conn.cursor()
     cursor.execute('''
         SELECT id, event_type, description, severity, timestamp, ip_address

@@ -1,4 +1,5 @@
-from fastapi import FastAPI, HTTPException, Depends
+from fastapi import FastAPI, HTTPException, Depends, Request
+from fastapi.responses import JSONResponse
 from pydantic import BaseModel
 from typing import List, Optional
 import os
@@ -9,24 +10,32 @@ import io
 import time
 import datetime
 import base64
-from fastapi.middleware.cors import CORSMiddleware
 import database
 import encryption
 from ml_engine import ml_engine
+from desktop import desktop_agent, force_foreground
+
+PORT = int(os.environ.get("VALTR_PORT", "5000"))
 
 app = FastAPI(title="Valtr API")
 
-# Allow the browser extension (and local Flet UI) to communicate
-app.add_middleware(
-    CORSMiddleware,
-    allow_origins=["*"],
-    allow_credentials=True,
-    allow_methods=["*"],
-    allow_headers=["*"],
-)
+# Only the Electron UI may talk to this server. There is deliberately no CORS middleware: without
+# Access-Control-Allow-Origin headers, web pages open in a browser cannot read any response, and
+# the guard below rejects their requests outright (the Host check also blocks DNS rebinding).
+_ALLOWED_HOSTS = {f"127.0.0.1:{PORT}", f"localhost:{PORT}"}
+_ALLOWED_ORIGINS = {"null", "file://", f"http://127.0.0.1:{PORT}", f"http://localhost:{PORT}"}
+
+@app.middleware("http")
+async def local_only_guard(request: Request, call_next):
+    host = request.headers.get("host", "")
+    origin = request.headers.get("origin")
+    if host not in _ALLOWED_HOSTS or (origin is not None and origin not in _ALLOWED_ORIGINS):
+        return JSONResponse({"detail": "Forbidden"}, status_code=403)
+    return await call_next(request)
 
 CURRENT_KEY: bytes | None = None
 ON_DB_UPDATE = []
+_last_activity = time.time()
 
 # ── Rate Limiting State ──
 _unlock_failures = 0
@@ -64,14 +73,18 @@ class SetupRequest(BaseModel):
     user_name: str
 
 class SettingsUpdateRequest(BaseModel):
-    user_name: str
-    pet_name: str
-    custom_words: List[str]
-    hotkey: str
-    popup_position: str = "top_right"
-    auto_lock_enabled: bool = True
-    auto_lock_minutes: int = 15
-    fetch_favicons: bool = False
+    # Every field is optional so a view can save just the settings it owns
+    user_name: Optional[str] = None
+    pet_name: Optional[str] = None
+    custom_words: Optional[List[str]] = None
+    hotkey: Optional[str] = None
+    popup_position: Optional[str] = None
+    auto_lock_enabled: Optional[bool] = None
+    auto_lock_minutes: Optional[int] = None
+    fetch_favicons: Optional[bool] = None
+
+class ResetRequest(BaseModel):
+    confirm: str
 
 class ImportExportRequest(BaseModel):
     master_password: str
@@ -142,15 +155,52 @@ class CategoryRequest(BaseModel):
 class CategoryRenameRequest(BaseModel):
     new_name: str
 
+POPUP_POSITIONS = {"cursor", "center", "top_left", "top_right", "bottom_left", "bottom_right"}
+
 @app.on_event("startup")
 def startup():
     database.init_db()
+    # Older builds dumped keystroke-buffer credentials here in plaintext; make sure it is gone
+    try:
+        os.remove(os.path.join(os.environ.get("TEMP", "."), "valtr_popup_trigger.json"))
+    except OSError:
+        pass
+    try:
+        desktop_agent.start_listener()
+    except Exception as e:
+        print(f"Warning: Could not start keyboard listener: {e}")
+
+def _auto_lock_minutes() -> int | None:
+    if (database.get_config('auto_lock_enabled') or "true") != "true":
+        return None
+    try:
+        return max(1, int(database.get_config('auto_lock_minutes') or "15"))
+    except ValueError:
+        return 15
+
+def _enforce_auto_lock():
+    """Lock the vault if it has been idle longer than the configured auto-lock timeout."""
+    global CURRENT_KEY
+    minutes = _auto_lock_minutes()
+    if CURRENT_KEY and minutes and time.time() - _last_activity > minutes * 60:
+        CURRENT_KEY = None
+        database.add_security_log('AUTO_LOCK', f'Vault auto-locked after {minutes} min of inactivity', 'info')
 
 def require_auth():
-    global CURRENT_KEY
+    global _last_activity
+    _enforce_auto_lock()
     if not CURRENT_KEY:
         raise HTTPException(status_code=401, detail="Vault is locked")
+    _last_activity = time.time()
     return CURRENT_KEY
+
+def _verify_master(password: str) -> bytes:
+    salt = base64.b64decode(database.get_config('salt'))
+    test_cipher = base64.b64decode(database.get_config('test_cipher'))
+    test_nonce = base64.b64decode(database.get_config('test_nonce'))
+    if not encryption.verify_master_password(password, salt, test_cipher, test_nonce):
+        raise HTTPException(status_code=401, detail="Invalid master password")
+    return salt
 
 @app.post("/api/setup")
 def setup_vault(req: SetupRequest):
@@ -176,9 +226,11 @@ def setup_vault(req: SetupRequest):
     database.save_config('master_ttl', str(master_ttl))
     
     # Automatically unlock
-    global CURRENT_KEY
+    global CURRENT_KEY, _last_activity
     CURRENT_KEY = encryption.derive_key(req.master_password, salt)
-    
+    _last_activity = time.time()
+    database.add_security_log('VAULT_SETUP', 'Vault created and unlocked', 'info')
+
     return {"message": "Vault configured successfully"}
 
 @app.post("/api/unlock")
@@ -204,8 +256,9 @@ def unlock_vault(req: UnlockRequest):
     test_nonce = base64.b64decode(database.get_config('test_nonce'))
     
     if encryption.verify_master_password(req.master_password, salt, test_cipher, test_nonce):
-        global CURRENT_KEY
+        global CURRENT_KEY, _last_activity
         CURRENT_KEY = encryption.derive_key(req.master_password, salt)
+        _last_activity = time.time()
         _unlock_failures = 0  # Reset on success
         database.add_security_log('VAULT_UNLOCK', 'Vault master authentication successful', 'info')
         return {"message": "Vault unlocked"}
@@ -217,15 +270,22 @@ def unlock_vault(req: UnlockRequest):
 
 @app.post("/api/lock")
 def lock_vault():
-    global CURRENT_KEY, _unlock_failures
+    # Note: does not reset the unlock rate limiter, otherwise locking would let brute force continue
+    global CURRENT_KEY
+    was_unlocked = CURRENT_KEY is not None
     CURRENT_KEY = None
-    _unlock_failures = 0
-    database.add_security_log('VAULT_LOCK', 'Vault locked by user', 'info')
+    if was_unlocked:
+        database.add_security_log('VAULT_LOCK', 'Vault locked', 'info')
     return {"message": "Vault locked"}
 
+@app.post("/api/activity")
+def register_activity(key: bytes = Depends(require_auth)):
+    """Pinged by the UI on user input so reading the vault without API calls doesn't auto-lock it."""
+    return {"ok": True}
+
 @app.get("/api/logs")
-def get_security_logs():
-    return database.get_security_logs(100)
+def get_security_logs(key: bytes = Depends(require_auth)):
+    return database.get_security_logs(200)
 
 @app.post("/api/change-master")
 def change_master(req: ChangeMasterRequest, key: bytes = Depends(require_auth)):
@@ -235,7 +295,9 @@ def change_master(req: ChangeMasterRequest, key: bytes = Depends(require_auth)):
     test_nonce = base64.b64decode(database.get_config('test_nonce'))
     
     if not encryption.verify_master_password(req.old_password, salt, test_cipher, test_nonce):
-        raise HTTPException(status_code=401, detail="Old master password incorrect")
+        raise HTTPException(status_code=401, detail="Current master password is incorrect")
+    if req.old_password == req.new_password:
+        raise HTTPException(status_code=400, detail="New master password must be different from the current one.")
         
     # 2. Validate new password
     validate_master_password(req.new_password)
@@ -289,7 +351,6 @@ def change_master(req: ChangeMasterRequest, key: bytes = Depends(require_auth)):
     conn = sqlite3.connect(database.DB_PATH)
     try:
         cursor = conn.cursor()
-        now = datetime.datetime.now().isoformat()
         
         for pid, domain, username, pt, ttl, score, note_id, dec_hist, category in decrypted_items:
             new_c, new_n = encryption.encrypt_data(pt, new_key)
@@ -304,10 +365,10 @@ def change_master(req: ChangeMasterRequest, key: bytes = Depends(require_auth)):
                 
             cursor.execute('''
                 UPDATE passwords 
-                SET domain = ?, username = ?, encrypted_password = ?, nonce = ?, updated_at = ?, ttl_days = ?, strength_score = ?, note_id = ?, history = ?, category = ?
+                SET domain = ?, username = ?, encrypted_password = ?, nonce = ?, ttl_days = ?, strength_score = ?, note_id = ?, history = ?, category = ?
                 WHERE id = ?
             ''', (domain, username, base64.b64encode(new_c).decode('utf-8'),
-                  base64.b64encode(new_n).decode('utf-8'), now, ttl, score, note_id,
+                  base64.b64encode(new_n).decode('utf-8'), ttl, score, note_id,
                   json.dumps(new_hist), category, pid))
             
         for nid, title, n_pt in decrypted_notes:
@@ -341,6 +402,7 @@ def change_master(req: ChangeMasterRequest, key: bytes = Depends(require_auth)):
     global CURRENT_KEY
     CURRENT_KEY = new_key
     
+    database.add_security_log('MASTER_CHANGE', 'Master password changed and vault re-encrypted', 'warn')
     msg = "Master password changed successfully."
     if skipped_passwords or skipped_notes:
         msg += f" ({skipped_passwords} passwords and {skipped_notes} notes could not be decrypted and were left unchanged.)"
@@ -348,24 +410,23 @@ def change_master(req: ChangeMasterRequest, key: bytes = Depends(require_auth)):
     return {"message": msg}
 
 @app.post("/api/reset")
-def reset_vault():
-    import sqlite3
-    conn = sqlite3.connect(database.DB_PATH)
-    conn.execute("DELETE FROM config")
-    conn.execute("DELETE FROM passwords")
-    conn.execute("DELETE FROM notes")
-    conn.commit()
-    conn.close()
-    
+def reset_vault(req: ResetRequest):
+    # Reachable while locked (forgotten master password), so require an explicit JSON confirmation;
+    # a cross-site form post can neither send a JSON body nor get past local_only_guard.
+    if req.confirm != "RESET":
+        raise HTTPException(status_code=400, detail='Type RESET to confirm.')
+    database.wipe_all()
     global CURRENT_KEY
     CURRENT_KEY = None
+    notify_update()
     return {"message": "Vault successfully wiped and reset."}
 
 @app.get("/api/status")
 def get_status():
     global CURRENT_KEY
     is_setup = database.is_vault_setup()
-    
+    _enforce_auto_lock()
+
     master_decayed = False
     master_ttl_days = 90
     
@@ -383,11 +444,14 @@ def get_status():
         "is_setup": is_setup,
         "is_unlocked": CURRENT_KEY is not None,
         "master_decayed": master_decayed,
-        "master_ttl_days": master_ttl_days
+        "master_ttl_days": master_ttl_days,
+        "auto_lock_minutes": _auto_lock_minutes(),
     }
 
 @app.post("/api/passwords")
 def save_password(req: PasswordSaveRequest, key: bytes = Depends(require_auth)):
+    if not req.domain.strip() or not req.username.strip() or not req.password:
+        raise HTTPException(status_code=400, detail="Domain, username and password are required.")
     # Test if it already exists
     existing = database.get_password_by_domain_user(req.domain, req.username)
     if existing:
@@ -408,7 +472,7 @@ def save_password(req: PasswordSaveRequest, key: bytes = Depends(require_auth)):
         ttl_days=ttl_days,
         strength_score=score,
         note_id=req.note_id,
-        category=req.category
+        category=req.category or None
     )
     database.add_security_log('PASSWORD_CREATE', f'Created credential entry for {req.domain}', 'info')
     notify_update()
@@ -416,11 +480,13 @@ def save_password(req: PasswordSaveRequest, key: bytes = Depends(require_auth)):
 
 @app.put("/api/passwords/{item_id}")
 def update_password(item_id: int, req: PasswordUpdateRequest, key: bytes = Depends(require_auth)):
-    rows = database.get_passwords()
-    existing_item = next((r for r in rows if r["id"] == item_id), None)
+    existing_item = database.get_password_by_id(item_id)
     if not existing_item:
         raise HTTPException(status_code=404, detail="Password not found")
-        
+    clash = database.get_password_by_domain_user(req.domain, req.username)
+    if clash and clash["id"] != item_id:
+        raise HTTPException(status_code=409, detail="Another entry already uses this domain and username.")
+
     old_c = base64.b64decode(existing_item["encrypted_password"])
     old_n = base64.b64decode(existing_item["nonce"])
     
@@ -443,7 +509,8 @@ def update_password(item_id: int, req: PasswordUpdateRequest, key: bytes = Depen
             "nonce": existing_item["nonce"],
             "timestamp": now_str
         })
-        
+        history_arr = history_arr[-20:]  # keep the 20 most recent previous passwords
+
     score, ttl_days = ml_engine.score_password(req.password, get_user_info())
     ciphertext, nonce = encryption.encrypt_data(req.password, key)
     
@@ -457,7 +524,8 @@ def update_password(item_id: int, req: PasswordUpdateRequest, key: bytes = Depen
         strength_score=score,
         note_id=req.note_id,
         history=json.dumps(history_arr),
-        category=req.category
+        category=req.category or None,
+        password_changed=old_pt != req.password
     )
     database.add_security_log('PASSWORD_UPDATE', f'Updated credential entry for {req.domain}', 'info')
     notify_update()
@@ -465,8 +533,11 @@ def update_password(item_id: int, req: PasswordUpdateRequest, key: bytes = Depen
 
 @app.delete("/api/passwords/{item_id}")
 def remove_password(item_id: int, key: bytes = Depends(require_auth)):
+    existing = database.get_password_by_id(item_id)
+    if not existing:
+        raise HTTPException(status_code=404, detail="Password not found")
     database.delete_password(item_id)
-    database.add_security_log('PASSWORD_DELETE', f'Deleted credential entry #{item_id}', 'warn')
+    database.add_security_log('PASSWORD_DELETE', f'Deleted credential entry for {existing["domain"]}', 'warn')
     notify_update()
     return {"message": "Password deleted successfully"}
 
@@ -519,7 +590,7 @@ def get_all_passwords(key: bytes = Depends(require_auth)):
             created_at=r["created_at"],
             updated_at=r["updated_at"],
             ttl_days=ttl_days,
-            strength_score=r["strength_score"] or 0.5,
+            strength_score=r["strength_score"] if r["strength_score"] is not None else 0.5,
             is_decayed=is_decayed,
             note_id=r.get("note_id"),
             history=history_plain,
@@ -549,39 +620,49 @@ def generate_personalized_password(key: bytes = Depends(require_auth)):
         "ttl_days": ttl
     }
 
+def _csv_field(row: dict, *names: str) -> str:
+    for n in names:
+        if row.get(n):
+            return row[n]
+    return ""
+
+def _host_from_url(url: str) -> str:
+    url = url.strip()
+    if "//" in url:
+        url = url.split("//", 1)[1]
+    host = url.split("/", 1)[0].split("?", 1)[0].split(":", 1)[0].lower()
+    return host[4:] if host.startswith("www.") else host
+
 @app.post("/api/import")
-def import_csv(req: ImportRequest):
-    salt = base64.b64decode(database.get_config('salt'))
-    test_cipher = base64.b64decode(database.get_config('test_cipher'))
-    test_nonce = base64.b64decode(database.get_config('test_nonce'))
-    if not encryption.verify_master_password(req.master_password, salt, test_cipher, test_nonce):
-        raise HTTPException(status_code=401, detail="Invalid master password")
-    
+def import_csv(req: ImportRequest, _: bytes = Depends(require_auth)):
+    salt = _verify_master(req.master_password)
     key = encryption.derive_key(req.master_password, salt)
-    reader = csv.DictReader(io.StringIO(req.csv_content))
+    # Accept Chrome/Edge, Firefox and Bitwarden export headers (case-insensitive)
+    reader = csv.DictReader(io.StringIO(req.csv_content.lstrip("\ufeff")))
     imported_count = 0
+    skipped_count = 0
     info = get_user_info()
-    
-    for row in reader:
-        name = row.get('name', '').strip()
-        domain = row.get('url', '').strip()
-        username = row.get('username', '').strip()
-        password = row.get('password', '')
-        
-        if not name and not domain and not username and not password:
+
+    for raw_row in reader:
+        row = {(k or "").strip().lower(): (v or "") for k, v in raw_row.items()}
+        url = _csv_field(row, 'url', 'login_uri', 'website').strip()
+        name = _csv_field(row, 'name', 'title').strip()
+        username = _csv_field(row, 'username', 'login_username', 'email').strip()
+        password = _csv_field(row, 'password', 'login_password')
+
+        if not password:
+            skipped_count += 1
             continue
-            
-        if not name and domain:
-            name = domain
-            if name.startswith(('http://', 'https://')):
-                name = name.split('//')[1].split('/')[0]
-                
+
+        # Prefer the real host from the URL so entries match sites during AutoFill
+        name = (_host_from_url(url) if url else "") or name
         if not name:
             name = "Unknown Website"
             
         # Deduplication Check
         existing = database.get_password_by_domain_user(name, username)
         if existing:
+            skipped_count += 1
             continue
             
         score, ttl_days = ml_engine.score_password(password, info)
@@ -601,17 +682,14 @@ def import_csv(req: ImportRequest):
             pass
             
     if imported_count > 0:
+        database.add_security_log('VAULT_IMPORT', f'Imported {imported_count} credentials from CSV', 'info')
         notify_update()
-    return {"message": f"Successfully imported {imported_count} passwords", "count": imported_count}
+    return {"message": f"Imported {imported_count} passwords ({skipped_count} skipped)",
+            "count": imported_count, "skipped": skipped_count}
 
 @app.post("/api/export")
-def export_csv(req: ImportExportRequest):
-    salt = base64.b64decode(database.get_config('salt'))
-    test_cipher = base64.b64decode(database.get_config('test_cipher'))
-    test_nonce = base64.b64decode(database.get_config('test_nonce'))
-    if not encryption.verify_master_password(req.master_password, salt, test_cipher, test_nonce):
-        raise HTTPException(status_code=401, detail="Invalid master password")
-        
+def export_csv(req: ImportExportRequest, _: bytes = Depends(require_auth)):
+    salt = _verify_master(req.master_password)
     key = encryption.derive_key(req.master_password, salt)
     rows = database.get_passwords()
     
@@ -624,20 +702,32 @@ def export_csv(req: ImportExportRequest):
         n = base64.b64decode(r["nonce"])
         try:
             pt = encryption.decrypt_data(c, n, key)
-            writer.writerow([r["domain"], "", r["username"], pt])
+            is_host = "." in r["domain"] and " " not in r["domain"]
+            writer.writerow([r["domain"], f"https://{r['domain']}" if is_host else "", r["username"], pt])
         except Exception:
             pass
-            
+    database.add_security_log('VAULT_EXPORT', 'Vault exported to plaintext CSV', 'warn')
     return {"csv_content": output.getvalue()}
 
+@app.get("/api/hotkey")
+def get_hotkey_config():
+    """Non-sensitive popup config Electron needs at startup, before the vault is unlocked."""
+    position = database.get_config('popup_position') or "cursor"
+    return {
+        "hotkey": database.get_config('hotkey') or "ctrl+shift+l",
+        "popup_position": position if position in POPUP_POSITIONS else "cursor",
+    }
+
 @app.get("/api/settings")
-def get_settings():
+def get_settings(_: bytes = Depends(require_auth)):
     name = database.get_config('user_name') or ""
     pet = database.get_config('pet_name') or ""
     words_str = database.get_config('custom_words')
     words = json.loads(words_str) if words_str else []
     hotkey = database.get_config('hotkey') or "ctrl+shift+l"
-    popup_position = database.get_config('popup_position') or "top_right"
+    popup_position = database.get_config('popup_position') or "cursor"
+    if popup_position not in POPUP_POSITIONS:
+        popup_position = "cursor"
     auto_lock_enabled = database.get_config('auto_lock_enabled') or "true"
     auto_lock_minutes = database.get_config('auto_lock_minutes') or "15"
     fetch_favicons = database.get_config('fetch_favicons') or "false"
@@ -650,15 +740,28 @@ def get_settings():
     }
 
 @app.post("/api/settings")
-def update_settings(req: SettingsUpdateRequest):
-    database.save_config('user_name', req.user_name.strip())
-    database.save_config('pet_name', req.pet_name.strip())
-    database.save_config('custom_words', json.dumps(req.custom_words))
-    database.save_config('hotkey', req.hotkey.strip())
-    database.save_config('popup_position', req.popup_position.strip())
-    database.save_config('auto_lock_enabled', "true" if req.auto_lock_enabled else "false")
-    database.save_config('auto_lock_minutes', str(req.auto_lock_minutes))
-    database.save_config('fetch_favicons', "true" if req.fetch_favicons else "false")
+def update_settings(req: SettingsUpdateRequest, _: bytes = Depends(require_auth)):
+    if req.user_name is not None:
+        database.save_config('user_name', req.user_name.strip())
+    if req.pet_name is not None:
+        database.save_config('pet_name', req.pet_name.strip())
+    if req.custom_words is not None:
+        words = [w.strip() for w in req.custom_words if w and w.strip()]
+        database.save_config('custom_words', json.dumps(words))
+    if req.hotkey is not None:
+        if not req.hotkey.strip():
+            raise HTTPException(status_code=400, detail="Hotkey cannot be empty.")
+        database.save_config('hotkey', req.hotkey.strip().lower())
+    if req.popup_position is not None:
+        if req.popup_position not in POPUP_POSITIONS:
+            raise HTTPException(status_code=400, detail="Unknown popup position.")
+        database.save_config('popup_position', req.popup_position)
+    if req.auto_lock_enabled is not None:
+        database.save_config('auto_lock_enabled', "true" if req.auto_lock_enabled else "false")
+    if req.auto_lock_minutes is not None:
+        database.save_config('auto_lock_minutes', str(max(1, min(240, req.auto_lock_minutes))))
+    if req.fetch_favicons is not None:
+        database.save_config('fetch_favicons', "true" if req.fetch_favicons else "false")
     return {"message": "Settings updated"}
 
 DEFAULT_PRESET_TAGS = ["Work", "Personal", "Finance", "Social", "Entertainment", "Gaming", "Shopping", "Other"]
@@ -679,7 +782,7 @@ def save_stored_tags(tags: List[str]):
 
 @app.get("/api/categories")
 @app.get("/api/tags")
-def get_categories_and_tags():
+def get_categories_and_tags(_: bytes = Depends(require_auth)):
     """Return all active tags, combining stored tag list + any tags currently used in DB."""
     stored_tags = get_stored_tags()
     user_cats = database.get_categories()
@@ -692,12 +795,12 @@ def get_categories_and_tags():
 
 @app.post("/api/categories")
 @app.post("/api/tags")
-def create_category_or_tag(req: CategoryRequest):
+def create_category_or_tag(req: CategoryRequest, _: bytes = Depends(require_auth)):
     tag_name = req.name.strip()
     if not tag_name:
         raise HTTPException(status_code=400, detail="Tag name cannot be empty")
     stored_tags = get_stored_tags()
-    if tag_name not in stored_tags:
+    if not any(t.lower() == tag_name.lower() for t in stored_tags):
         stored_tags.append(tag_name)
         save_stored_tags(stored_tags)
     notify_update()
@@ -705,7 +808,7 @@ def create_category_or_tag(req: CategoryRequest):
 
 @app.put("/api/categories/{old_name}")
 @app.put("/api/tags/{old_name}")
-def rename_category_or_tag(old_name: str, req: CategoryRenameRequest):
+def rename_category_or_tag(old_name: str, req: CategoryRenameRequest, _: bytes = Depends(require_auth)):
     new_name = req.new_name.strip()
     if not new_name:
         raise HTTPException(status_code=400, detail="Tag name cannot be empty")
@@ -727,7 +830,7 @@ def rename_category_or_tag(old_name: str, req: CategoryRenameRequest):
 
 @app.delete("/api/categories/{name}")
 @app.delete("/api/tags/{name}")
-def delete_category_or_tag(name: str):
+def delete_category_or_tag(name: str, _: bytes = Depends(require_auth)):
     stored_tags = get_stored_tags()
     updated_tags = [t for t in stored_tags if t.lower() != name.lower()]
     save_stored_tags(updated_tags)
@@ -744,6 +847,8 @@ def _ensure_notes_tag(tags: List[str]) -> List[str]:
 
 @app.post("/api/notes")
 def save_note(req: NoteSaveRequest, key: bytes = Depends(require_auth)):
+    if not req.title.strip():
+        raise HTTPException(status_code=400, detail="Note title is required.")
     existing = database.get_note_by_title(req.title)
     if existing:
         raise HTTPException(status_code=409, detail="Note with this title already exists. Use update instead.")
@@ -763,7 +868,12 @@ def save_note(req: NoteSaveRequest, key: bytes = Depends(require_auth)):
 
 @app.put("/api/notes/{item_id}")
 def update_note(item_id: int, req: NoteUpdateRequest, key: bytes = Depends(require_auth)):
-    ciphertext, nonce = encryption.encrypt_data(req.content, key)
+    if not any(n["id"] == item_id for n in database.get_notes()):
+        raise HTTPException(status_code=404, detail="Note not found")
+    clash = database.get_note_by_title(req.title)
+    if clash and clash["id"] != item_id:
+        raise HTTPException(status_code=409, detail="Another note already has this title.")
+    ciphertext, nonce= encryption.encrypt_data(req.content, key)
     final_tags = _ensure_notes_tag(req.tags)
     database.update_note(
         n_id=item_id,
@@ -814,59 +924,41 @@ def get_all_notes(key: bytes = Depends(require_auth)):
     return results
 
 # ── POPUP & HOTKEY AUTOTYPE ENDPOINTS ──
-import popup
+# Flow: Electron's global hotkey fires -> POST /api/popup/capture records the window the user is in
+# (before the popup steals focus) -> popup is shown -> POST /api/popup/focus -> the popup renderer
+# fetches GET /api/popup/context, which needs the vault unlocked since it exposes typed credentials.
 
-_last_popup_trigger = {
-    "title": "",
-    "hwnd": 0,
-    "browser_url": "",
-    "typed_user": "",
-    "typed_pass": "",
-    "timestamp": 0
-}
+class CaptureRequest(BaseModel):
+    own_pids: List[int] = []
 
-class PopupTriggerPayload(BaseModel):
-    title: Optional[str] = ""
-    hwnd: Optional[int] = 0
-    browser_url: Optional[str] = ""
-    typed_user: Optional[str] = ""
-    typed_pass: Optional[str] = ""
-    timestamp: Optional[float] = 0
+class FocusRequest(BaseModel):
+    hwnd: int
 
 class AutoTypePayload(BaseModel):
     username: str
     password: str
+    submit: bool = True
 
-@app.on_event("startup")
-def startup_event():
-    try:
-        popup.start_popup_backend("ctrl+shift+l")
-    except Exception as e:
-        print(f"Warning: Could not start hotkey backend: {e}")
+@app.post("/api/popup/capture")
+def capture_popup_target(req: CaptureRequest):
+    desktop_agent.capture_target(set(req.own_pids))
+    return {"ok": True}
 
-@app.get("/api/popup/prepare")
-@app.post("/api/popup/prepare")
-def prepare_popup_context():
-    global _last_popup_trigger
-    ctx = popup.desktop_agent.prepare_context()
-    _last_popup_trigger = ctx
-    return ctx
+@app.post("/api/popup/focus")
+def focus_popup(req: FocusRequest):
+    return {"ok": force_foreground(req.hwnd)}
 
-@app.post("/api/popup/trigger")
-def receive_popup_trigger(payload: PopupTriggerPayload):
-    global _last_popup_trigger
-    _last_popup_trigger = payload.dict()
-    return {"status": "ok"}
-
-@app.get("/api/popup/trigger")
-def get_popup_trigger():
-    return _last_popup_trigger
+@app.get("/api/popup/context")
+def get_popup_context(_: bytes = Depends(require_auth)):
+    return desktop_agent.context()
 
 @app.post("/api/popup/autotype")
-def execute_autotype(req: AutoTypePayload):
-    popup.perform_autotype(req.username, req.password)
-    return {"status": "success", "message": "Autotype command sent"}
+def execute_autotype(req: AutoTypePayload, _: bytes = Depends(require_auth)):
+    ok, message = desktop_agent.autotype(req.username, req.password, req.submit)
+    if not ok:
+        raise HTTPException(status_code=409, detail=message)
+    return {"status": "success", "message": message}
 
 if __name__ == "__main__":
     import uvicorn
-    uvicorn.run(app, host="127.0.0.1", port=5000)
+    uvicorn.run(app, host="127.0.0.1", port=PORT)

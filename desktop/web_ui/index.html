@@ -3,693 +3,368 @@
 <head>
   <meta charset="UTF-8">
   <meta name="viewport" content="width=device-width, initial-scale=1.0">
-  <title>Valtr - Local-first Vault</title>
+  <meta http-equiv="Content-Security-Policy" content="default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data:; connect-src http://127.0.0.1:5000">
+  <title>Valtr</title>
+  <link rel="stylesheet" href="base.css">
   <link rel="stylesheet" href="styles.css">
-  <link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/font-awesome/6.4.0/css/all.min.css">
 </head>
 <body>
-  <div id="app">
-    <!-- AUTH / UNLOCK SCREEN -->
-    <div id="auth-screen" class="screen active">
-      <div class="auth-wrapper">
-        <div class="auth-top">
-          <div class="app-icon-badge">
-            <i class="fa-solid fa-lock"></i>
-          </div>
-          <h1 class="app-name-title">Valtr</h1>
-          <span class="security-pill">LOCAL-FIRST SECURITY</span>
-        </div>
 
-        <div class="auth-card">
-          <h2 id="auth-card-title">Unlock Vault</h2>
-          <p id="auth-card-subtext">Enter your master password to access your secure data.</p>
-          
-          <form id="auth-form" onsubmit="handleAuthSubmit(event)">
-            <div class="form-group" id="group-setup-name" style="display: none;">
-              <label for="input-setup-name">Your Name (ML Profiling)</label>
-              <div class="input-with-icon">
-                <i class="fa-solid fa-user input-left-icon"></i>
-                <input type="text" id="input-setup-name" placeholder="Enter your full name">
-              </div>
-            </div>
-            
-            <div class="form-group">
-              <label for="input-master-password">Master Password</label>
-              <div class="input-with-icon">
-                <i class="fa-solid fa-shield-halved input-left-icon"></i>
-                <input type="password" id="input-master-password" placeholder="••••••••••••" required>
-                <button type="button" class="btn-eye-toggle" onclick="togglePasswordVisibility('input-master-password')">
-                  <i class="fa-solid fa-eye"></i>
-                </button>
-              </div>
-            </div>
-            
-            <div id="auth-error" class="error-msg"></div>
-            
-            <button type="submit" id="btn-auth-submit" class="btn-emerald-unlock">
-              <span id="btn-auth-text">Unlock Vault</span> <i class="fa-solid fa-key"></i>
-            </button>
-
-            <div class="encrypted-warning-note">
-              <span class="warning-dot">•</span> Data is encrypted and stored locally only.
-            </div>
-          </form>
-        </div>
-
-        <div class="auth-footer-caption">
-          v2.4.0-STABLE • END-TO-END ENCRYPTED
-        </div>
-      </div>
+  <!-- BOOT -->
+  <div id="screen-boot" class="screen center-screen">
+    <div class="boot">
+      <div class="brand-mark lg"><i data-icon="vault"></i></div>
+      <div class="spinner"></div>
+      <p class="muted" id="boot-text">Starting secure backend…</p>
     </div>
-
-    <!-- MAIN APP LAYOUT (MATCHING ALL NEW DESIGN SCREENSHOTS) -->
-    <div id="main-app" class="screen">
-      <!-- LEFT EXPANDED / RETRACTABLE SIDEBAR -->
-      <aside class="sidebar-expanded" id="app-sidebar">
-        <div class="sidebar-brand">
-          <div class="brand-text-block">
-            <div class="brand-title">Valtr <span class="brand-dot">•</span></div>
-            <div class="brand-subtitle">Local-first Vault</div>
-          </div>
-          <button class="btn-toggle-sidebar" onclick="toggleSidebar()" title="Collapse / Expand Sidebar">
-            <i class="fa-solid fa-chevron-left" id="sidebar-toggle-icon"></i>
-          </button>
-        </div>
-        
-        <nav class="sidebar-nav-list">
-          <button class="nav-item active" data-tab="vault" title="Vault">
-            <i class="fa-solid fa-lock"></i>
-            <span>Vault</span>
-          </button>
-          <button class="nav-item" data-tab="health" title="Health">
-            <i class="fa-solid fa-shield-cat"></i>
-            <span>Health</span>
-          </button>
-          <button class="nav-item" data-tab="generator" title="Generator">
-            <i class="fa-solid fa-asterisk"></i>
-            <span>Generator</span>
-          </button>
-          <button class="nav-item" data-tab="notes" title="Notes">
-            <i class="fa-solid fa-file-lines"></i>
-            <span>Notes</span>
-          </button>
-          <button class="nav-item" data-tab="logs" title="Security Logs">
-            <i class="fa-solid fa-clipboard-list"></i>
-            <span>Security Logs</span>
-          </button>
-          <button class="nav-item" data-tab="settings" title="Settings">
-            <i class="fa-solid fa-gear"></i>
-            <span>Settings</span>
-          </button>
-        </nav>
-        
-        <div class="sidebar-footer-box">
-          <div class="admin-profile-pill" title="Admin • Master Level">
-            <div class="profile-avatar"><i class="fa-solid fa-user-gear"></i></div>
-            <div class="profile-meta">
-              <span class="profile-name">Admin</span>
-              <span class="profile-role">MASTER LEVEL</span>
-            </div>
-          </div>
-          <button class="btn-lock-vault" onclick="lockVault()" title="Lock Vault">
-            <i class="fa-solid fa-lock"></i>
-            <span>Lock Vault</span>
-          </button>
-        </div>
-      </aside>
-
-      <!-- MAIN CONTAINER -->
-      <div class="main-wrapper">
-        <!-- TOP HEADER BAR -->
-        <header class="top-header-bar">
-          <div class="top-search-box">
-            <i class="fa-solid fa-magnifying-glass search-icon"></i>
-            <input type="text" id="global-header-search" placeholder="Search entries, notes, domains..." oninput="handleGlobalHeaderSearch()">
-          </div>
-
-          <div class="top-header-actions">
-            <button class="top-icon-btn" onclick="refreshCurrentView()" title="Refresh"><i class="fa-solid fa-arrows-rotate"></i></button>
-            <!-- NOTIFICATION BELL WITH BADGE & DROPDOWN -->
-            <div class="notification-wrapper">
-              <button class="top-icon-btn" id="btn-notifications" onclick="toggleNotificationDropdown()" title="Expiry Notifications">
-                <i class="fa-solid fa-bell"></i>
-                <span class="bell-badge-count" id="bell-badge-count" style="display: none;">0</span>
-              </button>
-              <div class="notification-dropdown" id="notification-dropdown">
-                <div class="notification-dropdown-header">
-                  <span><i class="fa-solid fa-bell text-accent"></i> Expiry Notifications</span>
-                  <button class="btn-icon" onclick="toggleNotificationDropdown()"><i class="fa-solid fa-xmark"></i></button>
-                </div>
-                <div class="notification-dropdown-body" id="notification-dropdown-list">
-                  <div class="notification-item-empty">
-                    <i class="fa-solid fa-circle-check text-accent" style="font-size: 20px;"></i>
-                    <span>All passwords have healthy ML TTL lifetime.</span>
-                  </div>
-                </div>
-              </div>
-            </div>
-            <span class="top-status-badge"><i class="fa-solid fa-shield-halved"></i> Unlocked</span>
-            <button class="btn-add-new" onclick="openAddPasswordModal()">
-              <i class="fa-solid fa-plus"></i> Add New
-            </button>
-          </div>
-        </header>
-
-        <!-- CONTENT VIEWS AREA -->
-        <main class="views-viewport">
-          <!-- VAULT VIEW -->
-          <section id="view-vault" class="tab-view active">
-            <div class="section-title-header">
-              <div>
-                <h2>Vault Items</h2>
-                <p class="subtitle-text" id="vault-subtitle-count">Secure entries stored locally.</p>
-              </div>
-
-              <div class="category-pills-bar">
-                <button class="cat-pill active" onclick="filterVaultCategory('All', this)">All</button>
-                <button class="cat-pill" onclick="filterVaultCategory('Recent', this)">Recent</button>
-                <button class="cat-pill" onclick="filterVaultCategory('Weak', this)">Weak</button>
-                <button class="cat-pill" onclick="filterVaultCategory('Reused', this)">Reused</button>
-              </div>
-            </div>
-
-            <!-- VAULT ITEMS LIST TABLE VIEW -->
-            <div class="vault-table-wrapper">
-              <table class="vault-table">
-                <thead>
-                  <tr>
-                    <th style="width: 220px;">Domain / Service</th>
-                    <th>Username / Email</th>
-                    <th style="width: 100px;">Category</th>
-                    <th style="width: 100px;">Security</th>
-                    <th style="width: 110px;">ML TTL</th>
-                    <th style="width: 140px;">Associated Note</th>
-                    <th style="width: 110px; text-align: right;">Actions</th>
-                  </tr>
-                </thead>
-                <tbody id="vault-table-body"></tbody>
-              </table>
-            </div>
-
-          </section>
-
-          <!-- SECURITY LOGS VIEW -->
-          <section id="view-logs" class="tab-view">
-            <div class="section-title-header">
-              <div>
-                <h2>Security & Audit Logs</h2>
-                <p class="subtitle-text" id="logs-subtitle-count">Real-time system events, auth attempts & vault modifications.</p>
-              </div>
-
-              <div class="category-pills-bar">
-                <button class="cat-pill active" onclick="filterLogsSeverity('All', this)">All</button>
-                <button class="cat-pill" onclick="filterLogsSeverity('info', this)">Info</button>
-                <button class="cat-pill" onclick="filterLogsSeverity('warn', this)">Warnings</button>
-                <button class="cat-pill" onclick="filterLogsSeverity('danger', this)">Critical</button>
-              </div>
-            </div>
-
-            <div class="vault-table-wrapper">
-              <table class="vault-table">
-                <thead>
-                  <tr>
-                    <th style="width: 170px;">Timestamp</th>
-                    <th style="width: 140px;">Event Type</th>
-                    <th>Description</th>
-                    <th style="width: 110px;">Severity</th>
-                    <th style="width: 120px;">IP Address</th>
-                  </tr>
-                </thead>
-                <tbody id="logs-table-body"></tbody>
-              </table>
-            </div>
-          </section>
-
-          <!-- SECURE NOTES VIEW -->
-          <section id="view-notes" class="tab-view">
-            <div class="section-title-header">
-              <div>
-                <h2>Secure Notes</h2>
-                <p class="subtitle-text" id="notes-subtitle-count">End-to-end encrypted entries</p>
-              </div>
-
-              <div class="category-pills-bar" id="notes-tag-pills-bar">
-                <button class="cat-pill active" onclick="filterNotesTag('All', this)">All</button>
-              </div>
-
-              <button class="btn-add-new" onclick="openAddNoteModal()">
-                <i class="fa-solid fa-plus"></i> New Note
-              </button>
-            </div>
-
-            <div id="notes-grid" class="notes-cards-grid"></div>
-          </section>
-
-          <!-- VAULT HEALTH AUDIT VIEW -->
-          <section id="view-health" class="tab-view">
-            <div class="section-title-header">
-              <div>
-                <h2>Vault Health Audit</h2>
-                <p class="subtitle-text">Security analysis and vulnerability detection</p>
-              </div>
-            </div>
-
-            <!-- HEALTH TOP DASHBOARD GRID -->
-            <div class="health-top-grid">
-              <!-- CIRCLE SCORE CARD -->
-              <div class="card card-padded health-score-card">
-                <div class="circle-gauge-container">
-                  <svg class="circle-gauge-svg" viewBox="0 0 120 120">
-                    <circle class="gauge-bg" cx="60" cy="60" r="50"></circle>
-                    <circle class="gauge-fill" id="health-gauge-fill" cx="60" cy="60" r="50" stroke-dasharray="314" stroke-dashoffset="150"></circle>
-                  </svg>
-                  <div class="gauge-text-center">
-                    <span class="gauge-val-pct" id="health-score-pct">85%</span>
-                    <span class="gauge-val-label" id="health-score-label">Good</span>
-                  </div>
-                </div>
-                <h3 class="mt-3">Overall Health Score</h3>
-                <p class="subtitle-text text-center mt-1" id="health-summary-text">Security Audit complete.</p>
-              </div>
-
-              <!-- HEALTH STATS TILES -->
-              <div class="health-stats-tiles">
-                <div class="stat-tile">
-                  <div class="stat-tile-header"><i class="fa-solid fa-key text-accent"></i> <span class="stat-tile-tag">Total</span></div>
-                  <div class="stat-tile-val" id="health-stat-total">0</div>
-                  <div class="stat-tile-desc">Passwords tracked</div>
-                </div>
-                <div class="stat-tile tile-danger">
-                  <div class="stat-tile-header"><i class="fa-solid fa-triangle-exclamation text-danger"></i> <span class="stat-tile-tag tag-danger">Critical</span></div>
-                  <div class="stat-tile-val text-danger" id="health-stat-weak">0</div>
-                  <div class="stat-tile-desc">Weak Passwords</div>
-                </div>
-                <div class="stat-tile tile-warn">
-                  <div class="stat-tile-header"><i class="fa-solid fa-copy text-warn"></i> <span class="stat-tile-tag tag-warn">Medium</span></div>
-                  <div class="stat-tile-val text-warn" id="health-stat-reused">0</div>
-                  <div class="stat-tile-desc">Reused Groups</div>
-                </div>
-                <div class="stat-tile">
-                  <div class="stat-tile-header"><i class="fa-solid fa-clock-rotate-left text-muted"></i> <span class="stat-tile-tag">Review</span></div>
-                  <div class="stat-tile-val" id="health-stat-expired">0</div>
-                  <div class="stat-tile-desc">Expired 90d+</div>
-                </div>
-              </div>
-            </div>
-
-            <!-- HEALTH LOWER LISTS SPLIT GRID -->
-            <div class="health-split-grid mt-6">
-              <div class="card card-padded">
-                <div class="card-title-row mb-4">
-                  <h3>Reused Passwords</h3>
-                  <span class="badge badge-warn">AT RISK</span>
-                </div>
-                <div id="health-reused-list"></div>
-              </div>
-
-              <div class="card card-padded">
-                <div class="card-title-row mb-4">
-                  <h3>Weak Passwords</h3>
-                  <span class="badge badge-danger">CRITICAL</span>
-                </div>
-                <div id="health-weak-list"></div>
-              </div>
-            </div>
-          </section>
-
-          <!-- ADVANCED GENERATOR VIEW (MATCHING IMAGE 5) -->
-          <section id="view-generator" class="tab-view">
-            <div class="section-title-header">
-              <div>
-                <h2>Advanced Generator</h2>
-                <p class="subtitle-text">Leveraging local ML models to generate high-entropy, memorable, and structurally unique security strings.</p>
-              </div>
-            </div>
-
-            <!-- TOP GENERATED OUTPUT CARD -->
-            <div class="card card-padded mb-6">
-              <div class="card-title-row mb-3">
-                <span class="text-accent font-semibold">Generated Security String</span>
-                <span class="badge badge-accent"><i class="fa-solid fa-bolt"></i> High Entropy Mode</span>
-              </div>
-
-              <div class="generator-output-banner">
-                <span id="gen-output-text" class="mono-output">$vz2KXfyUbS2t4B&gV%jFa%&</span>
-                <div class="output-actions">
-                  <button class="btn-icon-lg" onclick="copyGeneratedPassword()" title="Copy"><i class="fa-regular fa-copy"></i></button>
-                  <button class="btn-icon-lg" onclick="generateSmartPassword()" title="Regenerate"><i class="fa-solid fa-arrows-rotate"></i></button>
-                </div>
-              </div>
-
-              <div class="metrics-bar mt-4">
-                <div class="metric-item">
-                  <span class="metric-label">Complexity:</span>
-                  <span class="metric-val text-accent">Robust</span>
-                  <div class="metric-track"><div class="metric-fill fill-accent" style="width: 90%;"></div></div>
-                </div>
-                <div class="metric-item">
-                  <span class="metric-label">Entropy:</span>
-                  <span class="metric-val text-accent">128 Bits</span>
-                  <div class="metric-track"><div class="metric-fill fill-accent" style="width: 85%;"></div></div>
-                </div>
-                <div class="metric-item">
-                  <span class="metric-label">Memorable:</span>
-                  <span class="metric-val text-warn">Moderate</span>
-                  <div class="metric-track"><div class="metric-fill fill-warn" style="width: 60%;"></div></div>
-                </div>
-                <div class="metric-item">
-                  <span class="metric-label">Status:</span>
-                  <span class="metric-val text-accent">Non-Leaked</span>
-                  <div class="metric-track"><div class="metric-fill fill-accent" style="width: 100%;"></div></div>
-                </div>
-              </div>
-            </div>
-
-            <!-- PARAMETERS & NEURAL CONTEXT SPLIT GRID -->
-            <div class="generator-split-grid">
-              <!-- PARAMETERS CARD -->
-              <div class="card card-padded">
-                <div class="card-title-row mb-4">
-                  <h3><i class="fa-solid fa-sliders text-accent"></i> Parameters</h3>
-                </div>
-
-                <div class="slider-block mb-6">
-                  <div class="slider-title-row">
-                    <span>String Length</span>
-                    <span class="length-number-badge" id="gen-length-val">24</span>
-                  </div>
-                  <input type="range" id="gen-length" min="8" max="64" value="24" oninput="document.getElementById('gen-length-val').innerText = this.value; if(typeof updateSliderFill==='function') updateSliderFill(this); generateStandardPassword();">
-                  <div class="slider-ticks-row">
-                    <span>MIN: 8</span>
-                    <span>OPTIMAL: 32</span>
-                    <span>MAX: 128</span>
-                  </div>
-                </div>
-
-                <div class="options-2x2-grid mb-6">
-                  <label class="option-tile">
-                    <div class="option-text">
-                      <div class="option-name">Uppercase (A-Z)</div>
-                      <div class="option-sub">Include capital letters</div>
-                    </div>
-                    <input type="checkbox" id="gen-upper" checked>
-                    <span class="tile-switch"></span>
-                  </label>
-
-                  <label class="option-tile">
-                    <div class="option-text">
-                      <div class="option-name">Numbers (0-9)</div>
-                      <div class="option-sub">Include digits</div>
-                    </div>
-                    <input type="checkbox" id="gen-numbers" checked>
-                    <span class="tile-switch"></span>
-                  </label>
-
-                  <label class="option-tile">
-                    <div class="option-text">
-                      <div class="option-name">Symbols (!@#$)</div>
-                      <div class="option-sub">Include special characters</div>
-                    </div>
-                    <input type="checkbox" id="gen-symbols" checked>
-                    <span class="tile-switch"></span>
-                  </label>
-
-                  <label class="option-tile">
-                    <div class="option-text">
-                      <div class="option-name">Avoid Ambiguous</div>
-                      <div class="option-sub">Exclude {l, 1, O, 0}</div>
-                    </div>
-                    <input type="checkbox" id="gen-ambiguous">
-                    <span class="tile-switch"></span>
-                  </label>
-                </div>
-
-                <div class="generator-actions-row">
-                  <button class="btn-primary flex-1 btn-lg" onclick="generateSmartPassword()">
-                    <i class="fa-solid fa-wand-magic-sparkles"></i> Smart ML Generate
-                  </button>
-                  <button class="btn-outline flex-1 btn-lg" onclick="generateStandardPassword()">
-                    Standard Generate
-                  </button>
-                </div>
-              </div>
-
-              <!-- NEURAL CONTEXT (ML PROFILING) CARD -->
-              <div class="card card-padded">
-                <div class="card-title-row mb-3">
-                  <h3><i class="fa-solid fa-brain text-accent"></i> Neural Context</h3>
-                </div>
-                <p class="subtitle-text mb-4">Input personal keys to train the local ML on memorable pattern recognition for your specific context.</p>
-
-                <div class="form-group mb-4">
-                  <label>Alias or Names</label>
-                  <input type="text" id="neural-input-name" placeholder="e.g. Maverick, Shadow" onchange="syncMlNeuralContext()">
-                </div>
-
-                <div class="form-group mb-4">
-                  <label>Memorable Terms</label>
-                  <input type="text" id="neural-input-words" placeholder="e.g. Rover, Paris" onchange="syncMlNeuralContext()">
-                </div>
-
-                <div class="info-alert-box">
-                  <i class="fa-solid fa-circle-info text-accent"></i>
-                  <span>This data never leaves your device. It is used purely as a seed for the generative neural network running locally.</span>
-                </div>
-              </div>
-            </div>
-          </section>
-
-          <!-- SETTINGS VIEW (MATCHING IMAGE 2) -->
-          <section id="view-settings" class="tab-view">
-            <div class="section-title-header">
-              <div>
-                <h2>Vault Configuration</h2>
-                <p class="subtitle-text">Manage your local encryption parameters and security protocols.</p>
-              </div>
-            </div>
-
-            <div class="settings-grid-layout">
-              <!-- GENERAL CARD -->
-              <div class="card card-padded">
-                <div class="card-title-row mb-4">
-                  <h3><i class="fa-solid fa-sliders text-accent"></i> General</h3>
-                </div>
-
-                <div class="slider-block mb-6">
-                  <div class="slider-title-row">
-                    <span>Auto-lock Timer</span>
-                    <span class="length-number-badge" id="setting-autolock-badge">15 mins</span>
-                  </div>
-                  <input type="range" id="setting-autolock-slider" min="1" max="60" value="15" oninput="document.getElementById('setting-autolock-badge').innerText = this.value + ' mins'">
-                  <p class="field-hint mt-2">Locks the vault after a period of inactivity.</p>
-                </div>
-
-                <div class="theme-selector-block">
-                  <label class="form-label-bold mb-2">Interface Theme</label>
-                  <div class="theme-pills">
-                    <button class="theme-pill active" data-theme-pill="Obsidian" onclick="setTheme('Obsidian')">Obsidian</button>
-                    <button class="theme-pill" data-theme-pill="Midnight" onclick="setTheme('Midnight')">Midnight</button>
-                    <button class="theme-pill" data-theme-pill="Titanium" onclick="setTheme('Titanium')">Titanium</button>
-                  </div>
-                </div>
-              </div>
-
-              <!-- SYSTEM & STARTUP CARD -->
-              <div class="card card-padded">
-                <div class="card-title-row mb-4">
-                  <h3><i class="fa-solid fa-rocket text-accent"></i> System & Startup</h3>
-                </div>
-
-                <div class="setting-toggle-row">
-                  <div>
-                    <div class="font-semibold">Launch at Startup</div>
-                    <div class="subtitle-text">Automatically launch Valtr when logging into Windows</div>
-                  </div>
-                  <label class="tile-switch-wrapper">
-                    <input type="checkbox" id="setting-launch-startup" onchange="toggleLaunchAtStartup(this)">
-                    <span class="tile-switch"></span>
-                  </label>
-                </div>
-              </div>
-
-              <!-- SECURITY PROTOCOLS CARD -->
-              <div class="card card-padded grid-span-full">
-                <div class="card-title-row mb-4">
-                  <h3><i class="fa-solid fa-shield-halved text-danger"></i> Security Protocols</h3>
-                  <span class="badge badge-danger">CRITICAL</span>
-                </div>
-
-                <div class="security-items-row">
-                  <div class="sec-item">
-                    <div class="font-semibold mb-1">Master Password</div>
-                    <p class="subtitle-text mb-3">Update the primary key used to decrypt your database. Ensure it is high entropy.</p>
-                    <button class="btn-outline text-accent" onclick="openChangeMasterModal()">
-                      <i class="fa-solid fa-key"></i> Change Password
-                    </button>
-                  </div>
-
-                  <div class="sec-item">
-                    <div class="font-semibold mb-1">Global Hotkey</div>
-                    <p class="subtitle-text mb-3">Press shortcut to summon search overlay & AutoFill.</p>
-                    <div class="hotkey-recorder-box">
-                      <input type="text" class="hotkey-input-styled" id="setting-hotkey" value="ctrl+shift+l" readonly onclick="startHotkeyRecording()" title="Click to record key combination">
-                      <button type="button" id="btn-record-hotkey" class="btn-outline text-accent" onclick="startHotkeyRecording()">
-                        <i class="fa-solid fa-keyboard"></i> Record Hotkey
-                      </button>
-                    </div>
-                  </div>
-
-                  <div class="sec-item">
-                    <div class="font-semibold mb-1">Data Management</div>
-                    <p class="subtitle-text mb-3">Export or import encrypted CSV datasets.</p>
-                    <div class="btn-group">
-                      <button class="btn-outline" onclick="exportVaultCSV()"><i class="fa-solid fa-download"></i> Export CSV</button>
-                      <button class="btn-outline" onclick="openImportModal()"><i class="fa-solid fa-upload"></i> Import CSV</button>
-                    </div>
-                  </div>
-                </div>
-              </div>
-
-              <!-- TAGS & CATEGORIES MANAGEMENT CARD -->
-              <div class="card card-padded grid-span-full">
-                <div class="card-title-row mb-3">
-                  <h3><i class="fa-solid fa-tags text-accent"></i> Vault & Note Tags Manager</h3>
-                  <span class="badge badge-accent">CRUD OPERATIONS</span>
-                </div>
-                <p class="subtitle-text mb-4">Manage global tags used for categorizing passwords, secure notes, and search filtering.</p>
-
-                <div class="tag-manager-row mb-4">
-                  <div class="tag-manager-input-box" style="display: flex; gap: 10px; max-width: 480px;">
-                    <input type="text" id="setting-new-tag-input" placeholder="Enter new tag name (e.g. Gaming, Work)">
-                    <button type="button" class="btn-primary" onclick="handleCreateTagSubmit()">
-                      <i class="fa-solid fa-plus"></i> Add Tag
-                    </button>
-                  </div>
-                </div>
-
-                <div id="settings-tags-list" class="settings-tags-list" style="display: flex; gap: 8px; flex-wrap: wrap;"></div>
-              </div>
-
-              <!-- DANGER ZONE CARD -->
-              <div class="card card-padded grid-span-full border-danger">
-                <div class="card-title-row mb-4">
-                  <h3 class="text-danger"><i class="fa-solid fa-triangle-exclamation"></i> Danger Zone</h3>
-                </div>
-                <div class="danger-actions-row">
-                  <p class="subtitle-text">Permanently wipe all database records, credentials, notes, and keys.</p>
-                  <button class="btn-danger" onclick="openResetVaultModal()"><i class="fa-solid fa-trash"></i> Reset Entire Vault</button>
-                </div>
-              </div>
-            </div>
-          </section>
-        </main>
-
-        <!-- FOOTER STATUS BAR -->
-        <footer class="bottom-status-bar">
-          <div class="status-left">
-            <span class="status-dot"></span> LOCAL SYNC: <strong>ACTIVE</strong>
-            <span class="divider">|</span> ENCRYPTION: <strong>AES-256-GCM</strong>
-          </div>
-          <div class="status-right">
-            <span>UPTIME: 99.99%</span>
-            <span class="divider">|</span> SESSION: <strong>ACTIVE</strong>
-          </div>
-        </footer>
-      </div>
-    </div>
-
-    <!-- MODALS -->
-    <!-- ADD/EDIT PASSWORD MODAL -->
-    <div id="modal-password" class="modal-backdrop">
-      <div class="modal-card">
-        <div class="modal-header">
-          <h3 id="modal-pw-title">New Password Entry</h3>
-          <button class="btn-icon" onclick="closeModal('modal-password')"><i class="fa-solid fa-xmark"></i></button>
-        </div>
-        <form onsubmit="handleSavePasswordSubmit(event)">
-          <input type="hidden" id="modal-pw-id">
-          <div class="form-group">
-            <label>Domain / Website</label>
-            <input type="text" id="modal-pw-domain" placeholder="e.g. google.com" required>
-          </div>
-          <div class="form-group">
-            <label>Username / Email</label>
-            <input type="text" id="modal-pw-username" placeholder="e.g. user@example.com" required>
-          </div>
-          <div class="form-group">
-            <label>Password</label>
-            <div class="input-password-wrapper">
-              <input type="password" id="modal-pw-password" required>
-              <button type="button" class="btn-icon" onclick="togglePasswordVisibility('modal-pw-password')"><i class="fa-solid fa-eye"></i></button>
-              <button type="button" class="btn-secondary" onclick="fillModalGeneratedPassword()"><i class="fa-solid fa-wand-magic-sparkles"></i></button>
-            </div>
-          </div>
-          <div class="form-group">
-            <label>Category</label>
-            <select id="modal-pw-category"></select>
-          </div>
-          <div class="form-group">
-            <label>Link Existing Note</label>
-            <select id="modal-pw-note-link">
-              <option value="">— None —</option>
-            </select>
-          </div>
-          <div class="form-group">
-            <label>Quick Note <span class="text-dim" style="font-weight:400;font-size:11px;">(creates & links a new note)</span></label>
-            <textarea id="modal-pw-quick-note" rows="3" placeholder="Optional — add a note for this entry..."></textarea>
-          </div>
-          <div class="modal-actions">
-            <button type="button" class="btn-outline" onclick="closeModal('modal-password')">Cancel</button>
-            <button type="submit" class="btn-primary">Save Entry</button>
-          </div>
-        </form>
-      </div>
-    </div>
-
-    <!-- ADD/EDIT NOTE MODAL -->
-    <div id="modal-note" class="modal-backdrop">
-      <div class="modal-card">
-        <div class="modal-header">
-          <h3 id="modal-note-title">New Secure Note</h3>
-          <button class="btn-icon" onclick="closeModal('modal-note')"><i class="fa-solid fa-xmark"></i></button>
-        </div>
-        <form onsubmit="handleSaveNoteSubmit(event)">
-          <input type="hidden" id="modal-note-id">
-          <input type="hidden" id="modal-note-linked-password-id">
-          <div class="form-group">
-            <label>Title</label>
-            <input type="text" id="modal-note-input-title" placeholder="e.g. Server Backup Keys" required>
-          </div>
-          <div class="form-group">
-            <label>Secure Content</label>
-            <textarea id="modal-note-input-content" rows="5" placeholder="Enter sensitive notes, codes, keys..." required></textarea>
-          </div>
-          <div class="form-group">
-            <label>Tags (comma-separated)</label>
-            <input type="text" id="modal-note-input-tags" placeholder="e.g. Work, Keys, Urgent">
-          </div>
-          <div class="setting-toggle-row mt-3 mb-2">
-            <div>
-              <div class="font-semibold">Hide Content by Default</div>
-              <div class="subtitle-text">Mask content on card until reveal is clicked</div>
-            </div>
-            <label class="tile-switch-wrapper">
-              <input type="checkbox" id="modal-note-input-hidden" checked>
-              <span class="tile-switch"></span>
-            </label>
-          </div>
-          <div class="modal-actions mt-4">
-            <button type="button" class="btn-outline" onclick="closeModal('modal-note')">Cancel</button>
-            <button type="submit" class="btn-primary">Save Note</button>
-          </div>
-        </form>
-      </div>
-    </div>
-
-    <!-- TOAST NOTIFICATIONS -->
-    <div id="toast-container"></div>
   </div>
 
+  <!-- LOCK / SETUP -->
+  <div id="screen-lock" class="screen center-screen hidden">
+    <div class="lock-glow"></div>
+    <form class="lock-card" id="lock-form" autocomplete="off" novalidate>
+      <div class="brand-mark lg"><i data-icon="vault"></i></div>
+      <h1 id="lock-title">Unlock Valtr</h1>
+      <p class="muted" id="lock-sub">Enter your master password to open your vault.</p>
+
+      <div class="field setup-only hidden">
+        <label for="setup-name">Your name</label>
+        <input class="input" id="setup-name" placeholder="Used to flag passwords that contain it" maxlength="80">
+      </div>
+
+      <div class="field">
+        <label for="master-input">Master password</label>
+        <div class="input-group">
+          <input class="input" id="master-input" type="password" placeholder="Master password" autocomplete="current-password">
+          <button type="button" class="icon-btn" data-action="toggle-visibility" data-target="master-input" title="Show password"><i data-icon="eye"></i></button>
+        </div>
+      </div>
+
+      <div class="field setup-only hidden">
+        <label for="master-confirm">Confirm master password</label>
+        <input class="input" id="master-confirm" type="password" placeholder="Type it again" autocomplete="new-password">
+      </div>
+
+      <ul class="req-list setup-only hidden" id="req-list">
+        <li data-req="len">At least 8 characters</li>
+        <li data-req="upper">An uppercase letter</li>
+        <li data-req="lower">A lowercase letter</li>
+        <li data-req="digit">A number</li>
+        <li data-req="symbol">A symbol</li>
+      </ul>
+
+      <div class="form-error" id="lock-error" role="alert"></div>
+
+      <button type="submit" class="btn btn-primary btn-lg btn-block" id="lock-submit">
+        <span id="lock-submit-text">Unlock</span>
+      </button>
+
+      <p class="lock-foot setup-only hidden"><i data-icon="alert"></i> There is no password recovery. If you forget it, your vault can only be reset.</p>
+      <p class="lock-foot unlock-only">
+        <button type="button" class="link-btn" data-action="open-reset">Forgot your master password?</button>
+      </p>
+    </form>
+    <div class="lock-meta"><i data-icon="shield"></i> Stored locally · AES-256-GCM · PBKDF2 480k</div>
+  </div>
+
+  <!-- APP -->
+  <div id="screen-app" class="screen app hidden">
+    <aside class="sidebar">
+      <div class="sidebar-brand">
+        <div class="brand-mark"><i data-icon="vault"></i></div>
+        <span>Valtr</span>
+      </div>
+
+      <nav class="nav">
+        <button class="nav-item active" data-view="vault"><i data-icon="key"></i><span>Passwords</span><em id="nav-count-vault"></em></button>
+        <button class="nav-item" data-view="notes"><i data-icon="note"></i><span>Secure notes</span><em id="nav-count-notes"></em></button>
+        <button class="nav-item" data-view="generator"><i data-icon="sparkles"></i><span>Generator</span></button>
+        <button class="nav-item" data-view="health"><i data-icon="gauge"></i><span>Health</span><em id="nav-count-health" class="alert"></em></button>
+        <button class="nav-item" data-view="activity"><i data-icon="activity"></i><span>Activity</span></button>
+        <button class="nav-item" data-view="settings"><i data-icon="sliders"></i><span>Settings</span></button>
+      </nav>
+
+      <div class="sidebar-foot">
+        <button class="quick-card" data-action="goto-hotkey" title="Quick-access popup">
+          <span class="quick-title"><span class="status-dot" id="hotkey-dot"></span>Quick access</span>
+          <span class="quick-keys" id="sidebar-hotkey"></span>
+        </button>
+        <div class="me">
+          <span class="me-avatar" id="me-avatar">?</span>
+          <div class="me-text">
+            <strong id="me-name">You</strong>
+            <span class="dim" id="me-sub">Vault unlocked</span>
+          </div>
+          <button class="icon-btn" data-action="lock" title="Lock vault (Ctrl+L)"><i data-icon="lock"></i></button>
+        </div>
+      </div>
+    </aside>
+
+    <main class="main">
+      <header class="topbar">
+        <div class="topbar-title">
+          <h1 id="view-title">Passwords</h1>
+          <span class="dim" id="view-sub"></span>
+        </div>
+        <div class="search" id="search-wrap">
+          <i data-icon="search"></i>
+          <input id="search" type="search" placeholder="Search" autocomplete="off" spellcheck="false">
+          <kbd>Ctrl</kbd><kbd>F</kbd>
+        </div>
+        <div class="topbar-actions" id="topbar-actions"></div>
+      </header>
+
+      <!-- PASSWORDS -->
+      <section class="view active" id="view-vault">
+        <div class="vault">
+          <div class="vault-list-pane">
+            <div class="filters" id="vault-filters"></div>
+            <div class="vault-list" id="vault-list" tabindex="0"></div>
+          </div>
+          <div class="vault-detail" id="vault-detail"></div>
+        </div>
+      </section>
+
+      <!-- NOTES -->
+      <section class="view" id="view-notes">
+        <div class="view-pad">
+          <div class="filters" id="note-filters"></div>
+          <div class="notes-grid" id="notes-grid"></div>
+        </div>
+      </section>
+
+      <!-- GENERATOR -->
+      <section class="view" id="view-generator">
+        <div class="view-pad narrow">
+          <div class="gen-output card">
+            <div class="gen-top">
+              <div class="seg" id="gen-mode">
+                <button data-mode="random" class="active"><i data-icon="refresh"></i>Random</button>
+                <button data-mode="smart"><i data-icon="sparkles"></i>Smart (ML)</button>
+              </div>
+              <span class="dim" id="gen-mode-hint">Cryptographically random characters</span>
+            </div>
+            <div class="gen-value mono" id="gen-value"></div>
+            <div class="gen-meta">
+              <div class="meter" id="gen-meter"><i></i><i></i><i></i><i></i></div>
+              <div class="gen-stats">
+                <span id="gen-label" class="strong"></span>
+                <span class="dim" id="gen-bits"></span>
+                <span class="dim" id="gen-crack"></span>
+              </div>
+            </div>
+            <div class="gen-actions">
+              <button class="btn btn-primary" data-action="gen-copy"><i data-icon="copy"></i>Copy</button>
+              <button class="btn" data-action="gen-regenerate"><i data-icon="refresh"></i>Regenerate</button>
+              <button class="btn btn-ghost" data-action="gen-save"><i data-icon="plus"></i>Save as new login</button>
+            </div>
+          </div>
+
+          <div class="card gen-options" id="gen-random-options">
+            <div class="opt-row">
+              <div><div class="opt-title">Length</div><div class="hint">16+ characters recommended</div></div>
+              <div class="length-ctl">
+                <input type="range" id="gen-length" min="8" max="64" value="20">
+                <span class="length-val mono" id="gen-length-val">20</span>
+              </div>
+            </div>
+            <div class="opt-grid">
+              <label class="opt-toggle"><span>Uppercase<small>A–Z</small></span><span class="switch"><input type="checkbox" id="gen-upper" checked><span></span></span></label>
+              <label class="opt-toggle"><span>Numbers<small>0–9</small></span><span class="switch"><input type="checkbox" id="gen-digits" checked><span></span></span></label>
+              <label class="opt-toggle"><span>Symbols<small>!@#$%</small></span><span class="switch"><input type="checkbox" id="gen-symbols" checked><span></span></span></label>
+              <label class="opt-toggle"><span>Avoid look-alikes<small>No I l 1 O 0 o</small></span><span class="switch"><input type="checkbox" id="gen-ambiguous"><span></span></span></label>
+            </div>
+          </div>
+
+          <div class="card gen-options hidden" id="gen-smart-options">
+            <div class="smart-explain">
+              <i data-icon="sparkles"></i>
+              <div>
+                <div class="opt-title">Learns your rhythm, not your passwords</div>
+                <p class="muted">A structural Hidden Markov Model learns the pattern of character types in your vault (e.g. word → digits → symbol) and generates a fresh password in that style, with 20% random "teleportation" so it never copies an existing one. Needs at least 3 saved passwords; otherwise it falls back to random.</p>
+              </div>
+            </div>
+          </div>
+
+          <div class="card">
+            <div class="card-head">
+              <div>
+                <h3>Personal context</h3>
+                <p class="hint">Passwords containing these words are scored as weaker. Never leaves this device.</p>
+              </div>
+              <button class="btn btn-sm" data-action="save-context">Save</button>
+            </div>
+            <div class="ctx-grid">
+              <div class="field"><label for="ctx-name">Name</label><input class="input" id="ctx-name" placeholder="Your name"></div>
+              <div class="field"><label for="ctx-pet">Pet name</label><input class="input" id="ctx-pet" placeholder="Optional"></div>
+            </div>
+            <div class="field"><label for="ctx-words">Other personal words</label><input class="input" id="ctx-words" placeholder="e.g. hometown, team, birthday — comma separated"></div>
+          </div>
+
+          <div class="card" id="gen-history-card">
+            <div class="card-head"><h3>Recently generated</h3><span class="hint">This session only</span></div>
+            <div id="gen-history" class="gen-history"></div>
+          </div>
+        </div>
+      </section>
+
+      <!-- HEALTH -->
+      <section class="view" id="view-health">
+        <div class="view-pad">
+          <div class="health-hero card">
+            <div class="ring" id="health-ring">
+              <svg viewBox="0 0 120 120"><circle class="ring-bg" cx="60" cy="60" r="52"/><circle class="ring-fg" id="health-ring-fg" cx="60" cy="60" r="52"/></svg>
+              <div class="ring-text"><strong id="health-score">–</strong><span id="health-grade"></span></div>
+            </div>
+            <div class="health-summary">
+              <h2 id="health-headline">Vault health</h2>
+              <p class="muted" id="health-text"></p>
+              <div class="health-tiles">
+                <button class="tile" data-action="health-jump" data-target="weak"><span class="tile-num tone-bad" id="h-weak">0</span><span>Weak</span></button>
+                <button class="tile" data-action="health-jump" data-target="reused"><span class="tile-num tone-warn" id="h-reused">0</span><span>Reused</span></button>
+                <button class="tile" data-action="health-jump" data-target="expiring"><span class="tile-num tone-warn" id="h-expiring">0</span><span>Expiring soon</span></button>
+                <button class="tile" data-action="health-jump" data-target="expired"><span class="tile-num tone-bad" id="h-expired">0</span><span>Expired</span></button>
+              </div>
+            </div>
+          </div>
+          <div id="health-master" class="banner warn hidden"></div>
+          <div class="health-sections" id="health-sections"></div>
+        </div>
+      </section>
+
+      <!-- ACTIVITY -->
+      <section class="view" id="view-activity">
+        <div class="view-pad">
+          <div class="filters" id="log-filters"></div>
+          <div class="card table-card">
+            <table class="table">
+              <thead><tr><th style="width:190px">When</th><th style="width:170px">Event</th><th>Details</th><th style="width:110px">Severity</th></tr></thead>
+              <tbody id="log-body"></tbody>
+            </table>
+          </div>
+        </div>
+      </section>
+
+      <!-- SETTINGS -->
+      <section class="view" id="view-settings">
+        <div class="view-pad narrow settings">
+          <div class="settings-group">
+            <h3>Security</h3>
+            <div class="card">
+              <div class="set-row">
+                <div><div class="set-title">Auto-lock</div><div class="hint">Lock the vault after a period of inactivity.</div></div>
+                <div class="set-ctl">
+                  <select class="input input-sm" id="set-autolock-min">
+                    <option value="1">1 minute</option><option value="5">5 minutes</option><option value="10">10 minutes</option>
+                    <option value="15">15 minutes</option><option value="30">30 minutes</option><option value="60">1 hour</option><option value="240">4 hours</option>
+                  </select>
+                  <span class="switch"><input type="checkbox" id="set-autolock"><span></span></span>
+                </div>
+              </div>
+              <div class="set-row">
+                <div><div class="set-title">Master password</div><div class="hint" id="set-master-age">Re-encrypts every entry with the new key.</div></div>
+                <button class="btn btn-sm" data-action="open-change-master"><i data-icon="key"></i>Change</button>
+              </div>
+            </div>
+          </div>
+
+          <div class="settings-group" id="settings-quick">
+            <h3>Quick access</h3>
+            <div class="card">
+              <div class="set-row">
+                <div>
+                  <div class="set-title">Global hotkey</div>
+                  <div class="hint" id="hotkey-status">Opens the AutoFill popup from any app.</div>
+                </div>
+                <div class="set-ctl">
+                  <div class="keycaps" id="hotkey-caps"></div>
+                  <button class="btn btn-sm" id="hotkey-record" data-action="record-hotkey"><i data-icon="keyboard"></i>Change</button>
+                </div>
+              </div>
+              <div class="set-row">
+                <div><div class="set-title">Popup position</div><div class="hint">Where the quick-access popup appears.</div></div>
+                <select class="input input-sm" id="set-popup-pos">
+                  <option value="cursor">Next to mouse cursor</option>
+                  <option value="center">Center of screen</option>
+                  <option value="top_left">Top left</option>
+                  <option value="top_right">Top right</option>
+                  <option value="bottom_left">Bottom left</option>
+                  <option value="bottom_right">Bottom right</option>
+                </select>
+              </div>
+              <div class="set-row">
+                <div><div class="set-title">Launch at startup</div><div class="hint">Start Valtr in the tray when you sign in to Windows.</div></div>
+                <span class="switch"><input type="checkbox" id="set-startup"><span></span></span>
+              </div>
+            </div>
+          </div>
+
+          <div class="settings-group">
+            <h3>Appearance</h3>
+            <div class="card">
+              <div class="set-row">
+                <div class="set-title">Theme</div>
+                <div class="seg" id="theme-seg">
+                  <button data-theme="system"><i data-icon="monitor"></i>System</button>
+                  <button data-theme="dark"><i data-icon="moon"></i>Dark</button>
+                  <button data-theme="light"><i data-icon="sun"></i>Light</button>
+                </div>
+              </div>
+              <div class="set-row">
+                <div class="set-title">Accent</div>
+                <div class="swatches" id="accent-swatches"></div>
+              </div>
+            </div>
+          </div>
+
+          <div class="settings-group">
+            <h3>Tags</h3>
+            <div class="card">
+              <div class="tag-add">
+                <input class="input" id="tag-new" placeholder="New tag name" maxlength="40">
+                <button class="btn" data-action="add-tag"><i data-icon="plus"></i>Add</button>
+              </div>
+              <div class="tag-list" id="tag-list"></div>
+            </div>
+          </div>
+
+          <div class="settings-group">
+            <h3>Data</h3>
+            <div class="card">
+              <div class="set-row">
+                <div><div class="set-title">Import from CSV</div><div class="hint">Chrome, Edge, Firefox, Bitwarden or a previous Valtr export.</div></div>
+                <button class="btn btn-sm" data-action="import"><i data-icon="upload"></i>Import</button>
+              </div>
+              <div class="set-row">
+                <div><div class="set-title">Export to CSV</div><div class="hint">Writes every password in plain text. Delete the file when you're done.</div></div>
+                <button class="btn btn-sm" data-action="export"><i data-icon="download"></i>Export</button>
+              </div>
+            </div>
+            <input type="file" id="import-file" accept=".csv,text/csv" class="hidden">
+          </div>
+
+          <div class="settings-group">
+            <h3 class="tone-bad">Danger zone</h3>
+            <div class="card danger-card">
+              <div class="set-row">
+                <div><div class="set-title">Reset vault</div><div class="hint">Permanently deletes every password, note, setting and log.</div></div>
+                <button class="btn btn-sm btn-danger" data-action="open-reset"><i data-icon="trash"></i>Reset</button>
+              </div>
+            </div>
+          </div>
+        </div>
+      </section>
+    </main>
+  </div>
+
+  <!-- MODAL HOST -->
+  <div id="modal-root" class="modal-root hidden">
+    <div class="modal" id="modal" role="dialog" aria-modal="true"></div>
+  </div>
+
+  <div id="toasts"></div>
+
+  <script src="common.js"></script>
   <script src="app.js"></script>
 </body>
 </html>

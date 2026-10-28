@@ -1,6 +1,9 @@
 import math
 import secrets
 import random
+
+# Password generation must use a CSPRNG, never the default Mersenne Twister
+_rng = random.SystemRandom()
 from collections import defaultdict
 
 class MLEngine:
@@ -151,7 +154,7 @@ class MLEngine:
         """Pick a key from {key: probability} using weighted random selection."""
         keys = list(dist.keys())
         weights = [dist[k] for k in keys]
-        return random.choices(keys, weights=weights, k=1)[0]
+        return _rng.choices(keys, weights=weights, k=1)[0]
 
     def _emit_char(self, state: str, emissions: dict) -> str:
         """Emit a character for the given state using 80/20 damping.
@@ -159,7 +162,7 @@ class MLEngine:
         80% chance: pick proportionally from the user's observed characters.
         20% chance: pick uniformly from the full character pool (teleport).
         """
-        if random.random() < self.DAMPING and emissions[state]:
+        if _rng.random() < self.DAMPING and emissions[state]:
             # Personal branch — weighted by user frequency
             return self._weighted_pick(emissions[state])
         else:
@@ -184,7 +187,7 @@ class MLEngine:
         # Derive target length from user's password length distribution
         lengths = [len(p) for p in user_passwords if len(p) >= 4]
         avg_len = sum(lengths) / len(lengths) if lengths else 14
-        target_len = max(14, min(24, int(avg_len + random.gauss(0, 2))))
+        target_len = max(14, min(24, int(avg_len + _rng.gauss(0, 2))))
 
         # Retry loop: generate, validate, retry if too weak (max 20 attempts)
         pw_set = set(user_passwords)
@@ -210,11 +213,14 @@ class MLEngine:
             # 4. Ensure all four character classes are present
             classes_present = set(self._classify(c) for c in candidate)
             if len(classes_present) < 4:
-                # Inject one random char from each missing class
-                for cls in self.STATES:
-                    if cls not in classes_present:
-                        pos = secrets.randbelow(len(candidate))
-                        candidate = candidate[:pos] + secrets.choice(self._POOL[cls]) + candidate[pos + 1:]
+                # Inject one random char from each missing class, at distinct positions
+                # so a later injection never overwrites an earlier one
+                missing = [cls for cls in self.STATES if cls not in classes_present]
+                positions = _rng.sample(range(len(candidate)), len(missing))
+                chars = list(candidate)
+                for cls, pos in zip(missing, positions):
+                    chars[pos] = secrets.choice(self._POOL[cls])
+                candidate = "".join(chars)
 
             # 5. Score and keep the best
             score, _ = self.score_password(candidate, [])

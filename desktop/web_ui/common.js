@@ -1,0 +1,310 @@
+// Shared helpers for the main window and the quick-access popup.
+const API_BASE = 'http://127.0.0.1:5000';
+const bridge = window.valtr || { invoke: async () => null, on: () => {} };
+
+// ── API ──
+class ApiError extends Error {
+  constructor(status, message) {
+    super(message);
+    this.status = status;
+  }
+}
+
+let onUnauthorized = null; // set by each page; called when the backend reports the vault is locked
+
+async function api(path, { method = 'GET', body } = {}) {
+  let res;
+  try {
+    res = await fetch(API_BASE + path, {
+      method,
+      headers: body !== undefined ? { 'Content-Type': 'application/json' } : {},
+      body: body !== undefined ? JSON.stringify(body) : undefined
+    });
+  } catch (e) {
+    throw new ApiError(0, "Can't reach the Valtr backend.");
+  }
+  let data = null;
+  try { data = await res.json(); } catch (e) { /* empty body */ }
+  if (!res.ok) {
+    const detail = data && data.detail;
+    const message = typeof detail === 'string' ? detail : (Array.isArray(detail) ? 'Some fields are invalid.' : `Request failed (${res.status})`);
+    if (res.status === 401 && path !== '/api/unlock' && onUnauthorized) onUnauthorized();
+    throw new ApiError(res.status, message);
+  }
+  return data;
+}
+
+// ── DOM ──
+const $ = (sel, root = document) => root.querySelector(sel);
+const $$ = (sel, root = document) => Array.from(root.querySelectorAll(sel));
+
+function esc(value) {
+  return String(value ?? '').replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
+}
+
+// Lucide-style 24px stroke icons, inlined so the app works fully offline
+const ICONS = {
+  lock: '<rect x="4" y="11" width="16" height="10" rx="2"/><path d="M8 11V7a4 4 0 0 1 8 0v4"/>',
+  key: '<path d="M2.6 17.4A2 2 0 0 0 2 18.8V21a1 1 0 0 0 1 1h3a1 1 0 0 0 1-1v-1a1 1 0 0 1 1-1h1a1 1 0 0 0 1-1v-1a1 1 0 0 1 1-1h.2a2 2 0 0 0 1.4-.6l.8-.8a6.5 6.5 0 1 0-4-4z"/><circle cx="16.5" cy="7.5" r="1.2" fill="currentColor" stroke="none"/>',
+  shield: '<path d="M12 22s8-3.5 8-10V5l-8-3-8 3v7c0 6.5 8 10 8 10z"/>',
+  shieldCheck: '<path d="M12 22s8-3.5 8-10V5l-8-3-8 3v7c0 6.5 8 10 8 10z"/><path d="m9 12 2 2 4-4"/>',
+  search: '<circle cx="11" cy="11" r="7"/><path d="m20 20-3.5-3.5"/>',
+  plus: '<path d="M12 5v14M5 12h14"/>',
+  copy: '<rect x="9" y="9" width="12" height="12" rx="2"/><path d="M5 15H4a1 1 0 0 1-1-1V4a1 1 0 0 1 1-1h10a1 1 0 0 1 1 1v1"/>',
+  eye: '<path d="M2 12s3.5-7 10-7 10 7 10 7-3.5 7-10 7S2 12 2 12z"/><circle cx="12" cy="12" r="3"/>',
+  eyeOff: '<path d="M9.9 4.2A9 9 0 0 1 12 4c6.5 0 10 8 10 8a17.6 17.6 0 0 1-2.2 3.2M6.6 6.6C3.9 8.4 2 12 2 12s3.5 8 10 8a9.7 9.7 0 0 0 5.4-1.6"/><path d="M14.1 14.1a3 3 0 1 1-4.2-4.2"/><path d="m2 2 20 20"/>',
+  pencil: '<path d="M17 3a2.85 2.85 0 1 1 4 4L7.5 20.5 2 22l1.5-5.5z"/>',
+  trash: '<path d="M3 6h18M8 6V4a2 2 0 0 1 2-2h4a2 2 0 0 1 2 2v2M19 6l-1 14a2 2 0 0 1-2 2H8a2 2 0 0 1-2-2L5 6M10 11v6M14 11v6"/>',
+  x: '<path d="M18 6 6 18M6 6l12 12"/>',
+  check: '<path d="M20 6 9 17l-5-5"/>',
+  chevronRight: '<path d="m9 18 6-6-6-6"/>',
+  chevronDown: '<path d="m6 9 6 6 6-6"/>',
+  sliders: '<path d="M20 7h-9M14 17H5"/><circle cx="17" cy="17" r="3"/><circle cx="7" cy="7" r="3"/>',
+  note: '<path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z"/><path d="M14 2v6h6M16 13H8M16 17H8M10 9H8"/>',
+  sparkles: '<path d="M12 3l1.9 5.1L19 10l-5.1 1.9L12 17l-1.9-5.1L5 10l5.1-1.9z"/><path d="M19 15l.8 2.2L22 18l-2.2.8L19 21l-.8-2.2L16 18l2.2-.8z"/>',
+  activity: '<path d="M22 12h-4l-3 9L9 3l-3 9H2"/>',
+  gauge: '<path d="m12 14 4-4"/><path d="M3.3 19a10 10 0 1 1 17.4 0"/>',
+  refresh: '<path d="M21 12a9 9 0 0 1-15.5 6.2L3 16M3 12a9 9 0 0 1 15.5-6.2L21 8"/><path d="M21 3v5h-5M3 21v-5h5"/>',
+  external: '<path d="M15 3h6v6M10 14 21 3M18 13v6a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V8a2 2 0 0 1 2-2h6"/>',
+  user: '<circle cx="12" cy="8" r="4"/><path d="M4 21a8 8 0 0 1 16 0"/>',
+  globe: '<circle cx="12" cy="12" r="10"/><path d="M2 12h20M12 2a15.3 15.3 0 0 1 4 10 15.3 15.3 0 0 1-4 10 15.3 15.3 0 0 1-4-10 15.3 15.3 0 0 1 4-10z"/>',
+  keyboard: '<rect x="2" y="5" width="20" height="14" rx="2"/><path d="M6 9h.01M10 9h.01M14 9h.01M18 9h.01M6 13h.01M18 13h.01M8 17h8M10 13h4"/>',
+  download: '<path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4M7 10l5 5 5-5M12 15V3"/>',
+  upload: '<path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4M17 8l-5-5-5 5M12 3v12"/>',
+  tag: '<path d="M12.6 2.6A2 2 0 0 0 11.2 2H4a2 2 0 0 0-2 2v7.2a2 2 0 0 0 .6 1.4l8.7 8.7a2.4 2.4 0 0 0 3.4 0l6.6-6.6a2.4 2.4 0 0 0 0-3.4z"/><circle cx="7.5" cy="7.5" r="1.5"/>',
+  alert: '<path d="M10.3 3.9 1.8 18a2 2 0 0 0 1.7 3h17a2 2 0 0 0 1.7-3L13.7 3.9a2 2 0 0 0-3.4 0zM12 9v4M12 17h.01"/>',
+  info: '<circle cx="12" cy="12" r="10"/><path d="M12 16v-4M12 8h.01"/>',
+  clock: '<circle cx="12" cy="12" r="10"/><path d="M12 6v6l4 2"/>',
+  merge: '<circle cx="18" cy="18" r="3"/><circle cx="6" cy="6" r="3"/><path d="M6 21V9a9 9 0 0 0 9 9"/>',
+  zap: '<path d="M13 2 3 14h9l-1 8 10-12h-9l1-8z"/>',
+  history: '<path d="M3 12a9 9 0 1 0 9-9 9.75 9.75 0 0 0-6.74 2.74L3 8"/><path d="M3 3v5h5M12 7v5l4 2"/>',
+  sun: '<circle cx="12" cy="12" r="4"/><path d="M12 2v2M12 20v2M4.9 4.9l1.4 1.4M17.7 17.7l1.4 1.4M2 12h2M20 12h2M6.3 17.7l-1.4 1.4M19.1 4.9l-1.4 1.4"/>',
+  moon: '<path d="M12 3a6 6 0 0 0 9 9 9 9 0 1 1-9-9z"/>',
+  monitor: '<rect x="2" y="3" width="20" height="14" rx="2"/><path d="M8 21h8M12 17v4"/>',
+  link: '<path d="M10 13a5 5 0 0 0 7.5.5l3-3a5 5 0 0 0-7-7l-1.7 1.7"/><path d="M14 11a5 5 0 0 0-7.5-.5l-3 3a5 5 0 0 0 7 7l1.7-1.7"/>',
+  arrowLeft: '<path d="m12 19-7-7 7-7M19 12H5"/>',
+  vault: '<rect x="3" y="3" width="18" height="18" rx="5"/><circle cx="12" cy="10.5" r="2.5"/><path d="M12 13v4"/>',
+  enter: '<path d="M9 10 4 15l5 5"/><path d="M20 4v7a4 4 0 0 1-4 4H4"/>'
+};
+
+function icon(name, cls = '') {
+  return `<svg class="icon ${cls}" viewBox="0 0 24 24" aria-hidden="true">${ICONS[name] || ''}</svg>`;
+}
+
+function hydrateIcons(root = document) {
+  $$('i[data-icon]', root).forEach(el => {
+    el.outerHTML = icon(el.dataset.icon, el.className);
+  });
+}
+
+// ── TOASTS ──
+function toast(message, type = 'success') {
+  const host = $('#toasts');
+  if (!host) return;
+  const iconName = type === 'success' ? 'check' : type === 'warn' ? 'alert' : type === 'info' ? 'info' : 'x';
+  const node = document.createElement('div');
+  node.className = `toast toast-${type}`;
+  node.innerHTML = `${icon(iconName)}<span>${esc(message)}</span>`;
+  host.appendChild(node);
+  requestAnimationFrame(() => node.classList.add('show'));
+  setTimeout(() => {
+    node.classList.remove('show');
+    setTimeout(() => node.remove(), 250);
+  }, type === 'error' ? 4200 : 2600);
+}
+
+async function copySecret(text, label = 'Copied') {
+  try {
+    const viaBridge = await bridge.invoke('copy-secret', text, 30000);
+    if (!viaBridge) await navigator.clipboard.writeText(text);
+    toast(`${label} — clears in 30s`);
+  } catch (e) {
+    toast('Could not copy to clipboard', 'error');
+  }
+}
+
+// ── PASSWORDS ──
+const CHARSETS = {
+  lower: 'abcdefghijklmnopqrstuvwxyz',
+  upper: 'ABCDEFGHIJKLMNOPQRSTUVWXYZ',
+  digits: '0123456789',
+  symbols: '!@#$%^&*-_=+?.:;~'
+};
+const AMBIGUOUS = /[Il1O0o]/g;
+
+function randomInt(max) {
+  // Rejection sampling avoids modulo bias
+  const limit = Math.floor(0x100000000 / max) * max;
+  const buf = new Uint32Array(1);
+  do { crypto.getRandomValues(buf); } while (buf[0] >= limit);
+  return buf[0] % max;
+}
+
+function generatePassword({ length = 20, upper = true, digits = true, symbols = true, avoidAmbiguous = false } = {}) {
+  const sets = [CHARSETS.lower];
+  if (upper) sets.push(CHARSETS.upper);
+  if (digits) sets.push(CHARSETS.digits);
+  if (symbols) sets.push(CHARSETS.symbols);
+  const pools = sets.map(s => avoidAmbiguous ? s.replace(AMBIGUOUS, '') : s);
+  const all = pools.join('');
+  // Guarantee one character from every selected class, then fill and shuffle
+  const chars = pools.map(p => p[randomInt(p.length)]);
+  while (chars.length < length) chars.push(all[randomInt(all.length)]);
+  for (let i = chars.length - 1; i > 0; i--) {
+    const j = randomInt(i + 1);
+    [chars[i], chars[j]] = [chars[j], chars[i]];
+  }
+  return chars.slice(0, length).join('');
+}
+
+const COMMON_FRAGMENTS = ['password', 'passw0rd', 'qwerty', 'letmein', 'welcome', 'admin', 'iloveyou', 'monkey', 'dragon', 'abc123', '123456', '111111', 'football', 'baseball', 'sunshine', 'master', 'login'];
+
+// Client-side estimate used for live feedback while typing; the backend's ML score is authoritative
+function estimateStrength(pw, personal = []) {
+  if (!pw) return { score: 0, bits: 0, label: 'Empty', tone: 'muted' };
+  let pool = 0;
+  if (/[a-z]/.test(pw)) pool += 26;
+  if (/[A-Z]/.test(pw)) pool += 26;
+  if (/[0-9]/.test(pw)) pool += 10;
+  if (/[^a-zA-Z0-9]/.test(pw)) pool += 32;
+  let bits = pw.length * Math.log2(Math.max(pool, 1));
+  const lower = pw.toLowerCase();
+  if (/(.)\1{2,}/.test(pw)) bits *= 0.8;
+  if (/(012|123|234|345|456|567|678|789|abc|bcd|cde|qwe|wer|asd)/i.test(pw)) bits *= 0.85;
+  if (COMMON_FRAGMENTS.some(f => lower.includes(f))) bits *= 0.45;
+  if (personal.some(w => w && w.length >= 3 && lower.includes(w.toLowerCase()))) bits *= 0.5;
+  const score = Math.max(0, Math.min(1, bits / 100));
+  return { score, bits: Math.round(bits), ...strengthLabel(score) };
+}
+
+function strengthLabel(score) {
+  if (score < 0.35) return { label: 'Weak', tone: 'bad' };
+  if (score < 0.6) return { label: 'Fair', tone: 'warn' };
+  if (score < 0.8) return { label: 'Strong', tone: 'good' };
+  return { label: 'Excellent', tone: 'good' };
+}
+
+function crackTime(bits) {
+  const seconds = Math.pow(2, bits) / 1e10 / 2; // offline attack, 10B guesses/s, average case
+  const units = [['century', 3.15e9], ['year', 3.15e7], ['month', 2.6e6], ['day', 86400], ['hour', 3600], ['minute', 60]];
+  if (seconds < 1) return 'instantly';
+  if (seconds > 3.15e9 * 1000) return 'millennia';
+  for (const [name, size] of units) {
+    if (seconds >= size) {
+      const n = Math.round(seconds / size);
+      return `${n} ${name === 'century' ? (n === 1 ? 'century' : 'centuries') : name + (n === 1 ? '' : 's')}`;
+    }
+  }
+  return `${Math.round(seconds)} seconds`;
+}
+
+// Wrap digits and symbols in spans so generated / revealed passwords are easy to read
+function colorizePassword(pw) {
+  return Array.from(pw).map(ch => {
+    if (/[0-9]/.test(ch)) return `<span class="pw-digit">${esc(ch)}</span>`;
+    if (/[^a-zA-Z0-9]/.test(ch)) return `<span class="pw-symbol">${esc(ch)}</span>`;
+    return esc(ch);
+  }).join('');
+}
+
+// ── DOMAINS ──
+function normalizeHost(value) {
+  let v = String(value || '').trim().toLowerCase();
+  if (!v) return '';
+  v = v.replace(/^[a-z]+:\/\//, '').split(/[/?#]/)[0].split(':')[0];
+  return v.replace(/^www\./, '');
+}
+
+function siteLabel(domain) {
+  const host = normalizeHost(domain);
+  return host || String(domain || '');
+}
+
+function avatarStyle(domain) {
+  const key = normalizeHost(domain) || String(domain || '?');
+  let hash = 0;
+  for (const ch of key) hash = (hash * 31 + ch.charCodeAt(0)) >>> 0;
+  return `--avatar-h: ${hash % 360}`;
+}
+
+function avatar(domain, size = '') {
+  const label = siteLabel(domain);
+  const letter = (label.replace(/[^a-z0-9]/gi, '')[0] || '?').toUpperCase();
+  return `<span class="avatar ${size}" style="${avatarStyle(domain)}">${esc(letter)}</span>`;
+}
+
+function splitUsernames(username) {
+  return String(username || '').split(/\s*[,/]\s*/).map(u => u.trim()).filter(Boolean);
+}
+
+// Does a vault entry belong to the detected site? Matches subdomains both ways (login.github.com ~ github.com)
+function domainMatches(entryDomain, site) {
+  const a = normalizeHost(entryDomain);
+  const b = normalizeHost(site);
+  if (!a || !b) return false;
+  if (a === b || a.endsWith('.' + b) || b.endsWith('.' + a)) return true;
+  const core = h => h.split('.').slice(-2, -1)[0] || h;
+  return core(a).length > 3 && core(a) === core(b);
+}
+
+// ── TIME ──
+function daysSince(iso) {
+  const t = iso ? new Date(iso).getTime() : Date.now();
+  return Math.floor((Date.now() - t) / 86400000);
+}
+
+function relativeTime(iso) {
+  if (!iso) return '—';
+  const diff = (Date.now() - new Date(iso).getTime()) / 1000;
+  if (diff < 60) return 'just now';
+  if (diff < 3600) return `${Math.floor(diff / 60)} min ago`;
+  if (diff < 86400) return `${Math.floor(diff / 3600)} h ago`;
+  if (diff < 86400 * 30) return `${Math.floor(diff / 86400)} d ago`;
+  return new Date(iso).toLocaleDateString(undefined, { year: 'numeric', month: 'short', day: 'numeric' });
+}
+
+function formatDate(iso) {
+  if (!iso) return '—';
+  return new Date(iso).toLocaleString(undefined, { year: 'numeric', month: 'short', day: 'numeric', hour: '2-digit', minute: '2-digit' });
+}
+
+function prettyHotkey(str) {
+  return String(str || '').split('+').filter(Boolean).map(p => {
+    const k = p.trim();
+    if (k.length === 1) return k.toUpperCase();
+    return { ctrl: 'Ctrl', alt: 'Alt', shift: 'Shift', win: 'Win', esc: 'Esc' }[k] || k.charAt(0).toUpperCase() + k.slice(1);
+  });
+}
+
+function keycaps(str) {
+  return prettyHotkey(str).map(k => `<kbd>${esc(k)}</kbd>`).join('');
+}
+
+// ── THEME ──
+const ACCENTS = {
+  indigo: { label: 'Indigo', hex: '#7280ff' },
+  emerald: { label: 'Emerald', hex: '#2fbf88' },
+  sky: { label: 'Sky', hex: '#3ea2f2' },
+  amber: { label: 'Amber', hex: '#e9a23b' },
+  rose: { label: 'Rose', hex: '#ee6589' }
+};
+
+function readPref(key, fallback) {
+  try { return localStorage.getItem(key) || fallback; } catch (e) { return fallback; }
+}
+
+function writePref(key, value) {
+  try { localStorage.setItem(key, value); } catch (e) { /* storage unavailable */ }
+}
+
+function applyAppearance() {
+  const theme = readPref('valtr.theme', 'system');
+  const accent = readPref('valtr.accent', 'indigo');
+  const resolved = theme === 'system' ? (matchMedia('(prefers-color-scheme: light)').matches ? 'light' : 'dark') : theme;
+  document.documentElement.dataset.theme = resolved;
+  document.documentElement.dataset.accent = ACCENTS[accent] ? accent : 'indigo';
+}
+
+applyAppearance();
+matchMedia('(prefers-color-scheme: light)').addEventListener('change', applyAppearance);
+window.addEventListener('storage', applyAppearance);

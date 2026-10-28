@@ -1,379 +1,344 @@
-const API_BASE = 'http://127.0.0.1:5000';
-let cachedPopupPasswords = [];
-let lastDetectedDomain = '';
-let lastTypedUser = '';
+// ── Valtr quick-access popup ──
+const pop = {
+  passwords: [],
+  site: '',          // host detected from the window the hotkey was pressed in
+  siteLoading: false,
+  typed: { user: '', pass: '' },
+  rows: [],          // flattened rows currently rendered: { entry, username }
+  sel: 0,
+  pane: 'list',
+  token: 0           // bumps on every show so stale context responses are ignored
+};
 
-let ipcRenderer = null;
-try {
-  if (typeof require !== 'undefined') {
-    ipcRenderer = require('electron').ipcRenderer;
-  }
-} catch (e) {}
+const KNOWN_TITLES = {
+  github: 'github.com', google: 'google.com', gmail: 'google.com', youtube: 'youtube.com', facebook: 'facebook.com',
+  instagram: 'instagram.com', twitter: 'x.com', reddit: 'reddit.com', netflix: 'netflix.com', linkedin: 'linkedin.com',
+  microsoft: 'microsoft.com', outlook: 'outlook.com', discord: 'discord.com', spotify: 'spotify.com', amazon: 'amazon.com',
+  steam: 'steampowered.com', 'epic games': 'epicgames.com', notion: 'notion.so', figma: 'figma.com', zoom: 'zoom.us',
+  ubisoft: 'ubisoft.com', nexus: 'nexusmods.com', riot: 'riotgames.com', twitch: 'twitch.tv', apple: 'apple.com'
+};
 
-// TOAST
-function showPopupToast(message, type = 'success') {
-  const container = document.getElementById('popup-toast-container');
-  const toast = document.createElement('div');
-  toast.className = `popup-toast popup-toast-${type}`;
-  toast.innerHTML = `<i class="fa-solid ${type === 'success' ? 'fa-circle-check' : 'fa-triangle-exclamation'}"></i> <span>${message}</span>`;
-  container.appendChild(toast);
-  setTimeout(() => {
-    toast.style.opacity = '0';
-    setTimeout(() => toast.remove(), 250);
-  }, 2000);
-}
-
-// TAB SWITCHING
-function switchPopupTab(tabName, btn) {
-  document.querySelectorAll('.popup-tab').forEach(t => t.classList.remove('active'));
-  if (btn) btn.classList.add('active');
-  else {
-    const matchingTab = document.querySelector(`.popup-tab[data-tab="${tabName}"]`);
-    if (matchingTab) matchingTab.classList.add('active');
-  }
-
-  document.querySelectorAll('.popup-tab-content').forEach(c => c.classList.remove('active'));
-  const target = document.getElementById(`popup-tab-${tabName}`);
-  if (target) target.classList.add('active');
-}
-
-// CLOSE POPUP
-function closePopup() {
-  if (ipcRenderer) {
-    ipcRenderer.send('close-popup');
-  } else {
-    window.close();
-  }
-}
-
-// ESC to close
-document.addEventListener('keydown', (e) => {
-  if (e.key === 'Escape') closePopup();
-});
-
-// SEARCH & SITE DETECTION
-async function loadPopupPasswords() {
-  try {
-    const res = await fetch(`${API_BASE}/api/passwords`);
-    if (res.ok) {
-      cachedPopupPasswords = await res.json();
-    }
-  } catch (err) {
-    console.error('Failed to load passwords for popup:', err);
-  }
-}
-
-function extractDomainOrSite(url, title) {
-  if (url) {
-    try {
-      let u = url.trim();
-      if (!u.startsWith('http://') && !u.startsWith('https://')) {
-        u = 'https://' + u;
-      }
-      const parsedUrl = new URL(u);
-      let host = parsedUrl.hostname.toLowerCase().replace(/^www\./, '');
-      if (host && host.includes('.')) return host;
-    } catch (e) {}
-  }
-  if (title) {
-    const knownSites = ['github', 'google', 'facebook', 'twitter', 'x.com', 'amazon', 'reddit', 'netflix', 'linkedin', 'microsoft', 'apple', 'discord', 'figma', 'notion', 'spotify', 'nexusmods', 'zoom', 'ubisoft', 'steampowered', 'epicgames'];
-    const lowerTitle = title.toLowerCase();
-    for (const site of knownSites) {
-      if (lowerTitle.includes(site)) {
-        return site + '.com';
-      }
-    }
-    const match = title.match(/([a-zA-Z0-9-]+\.[a-zA-Z]{2,})/);
-    if (match) return match[1].toLowerCase().replace(/^www\./, '');
-  }
+function siteFromContext(ctx) {
+  const host = normalizeHost(ctx.browser_url);
+  if (host && host.includes('.') && !/^(newtab|localhost)$/.test(host)) return host;
+  const title = (ctx.title || '').toLowerCase();
+  const m = title.match(/\b([a-z0-9-]+(?:\.[a-z0-9-]+)*\.[a-z]{2,})\b/);
+  if (m) return normalizeHost(m[1]);
+  for (const [k, v] of Object.entries(KNOWN_TITLES)) if (title.includes(k)) return v;
   return '';
 }
 
-function handlePopupSearch() {
-  const query = document.getElementById('popup-search-input').value.toLowerCase().trim();
-  const container = document.getElementById('popup-results');
+// ── Panes ──
+function showPane(name) {
+  pop.pane = name;
+  for (const p of ['list', 'locked', 'offline', 'create', 'generate']) $('#pane-' + p).classList.toggle('hidden', p !== name);
+  const listy = name === 'list';
+  $('#search-box').style.visibility = name === 'locked' || name === 'offline' ? 'hidden' : 'visible';
+  $('#foot-keys').style.visibility = listy ? 'visible' : 'hidden';
+  $$('.foot-actions [data-action]').forEach(b => { b.disabled = name === 'locked' || name === 'offline'; });
+  if (listy) setTimeout(() => $('#q').focus(), 10);
+}
 
-  if (!query) {
-    container.innerHTML = `
-      <div class="popup-empty-state">
-        <i class="fa-solid fa-vault"></i>
-        <span>Type to search your vault</span>
-      </div>`;
+async function refresh() {
+  const token = ++pop.token;
+  pop.site = '';
+  pop.typed = { user: '', pass: '' };
+  $('#q').value = '';
+  pop.sel = 0;
+  let status;
+  try {
+    status = await api('/api/status');
+  } catch (e) {
+    renderContext();
+    showPane('offline');
     return;
   }
+  if (token !== pop.token) return;
+  if (!status.is_setup || !status.is_unlocked) {
+    renderContext();
+    showPane('locked');
+    $('#unlock-error').textContent = status.is_setup ? '' : 'Create your vault in the main Valtr window first.';
+    $('#unlock-input').disabled = !status.is_setup;
+    $('#unlock-input').value = '';
+    setTimeout(() => $('#unlock-input').focus(), 30);
+    return;
+  }
+  showPane('list');
+  pop.siteLoading = true;
+  renderContext();
+  try {
+    pop.passwords = await api('/api/passwords');
+  } catch (e) { pop.passwords = []; }
+  if (token !== pop.token) return;
+  renderResults();
 
-  const cleanQuery = query.replace(/^www\./, '');
-  const matches = cachedPopupPasswords.filter(p => {
-    const entryDom = (p.domain || '').toLowerCase().replace(/^www\./, '');
-    const entryUser = (p.username || '').toLowerCase();
+  // URL resolution reads the browser's address bar over UI Automation, which can take a moment
+  try {
+    const ctx = await api('/api/popup/context');
+    if (token !== pop.token) return;
+    pop.site = siteFromContext(ctx);
+    pop.typed = { user: ctx.typed_user || '', pass: ctx.typed_pass || '' };
+  } catch (e) { /* no context */ }
+  pop.siteLoading = false;
+  renderContext();
+  pop.sel = 0;
+  renderResults();
+}
 
-    const domainMatch = entryDom && (
-      entryDom.includes(cleanQuery) || 
-      cleanQuery.includes(entryDom) ||
-      cleanQuery.split('.').some(part => part.length > 3 && entryDom.includes(part))
-    );
-    const userMatch = entryUser.includes(cleanQuery);
-    return domainMatch || userMatch;
+function renderContext() {
+  const el = $('#context');
+  if (pop.pane !== 'list') { el.innerHTML = ''; return; }
+  if (pop.siteLoading) {
+    el.innerHTML = '<span class="detecting"><span class="spinner"></span>Detecting site…</span>';
+  } else if (pop.site) {
+    el.innerHTML = `<span class="site-chip">${icon('globe')}<span>${esc(pop.site)}</span><button data-action="clear-site" title="Show all logins">${icon('x')}</button></span>`;
+  } else {
+    el.innerHTML = '';
+  }
+}
+
+// ── Results ──
+function expand(entries) {
+  // One row per username so merged entries (a, b) let you pick which account to fill
+  return entries.flatMap(entry => {
+    const users = splitUsernames(entry.username);
+    return (users.length ? users : ['']).map(username => ({ entry, username }));
+  });
+}
+
+function rowHtml(r, i) {
+  return `
+    <div class="row ${i === pop.sel ? 'sel' : ''}" data-row="${i}">
+      ${avatar(r.entry.domain)}
+      <div class="row-text"><span class="row-title">${esc(r.entry.domain)}</span><span class="row-sub">${esc(r.username || '—')}</span></div>
+      <div class="row-actions">
+        <button class="icon-btn" data-action="copy-user" data-row="${i}" title="Copy username">${icon('user')}</button>
+        <button class="icon-btn" data-action="copy-pass" data-row="${i}" title="Copy password (Ctrl+C)">${icon('copy')}</button>
+        <button class="fill-btn" data-action="fill" data-row="${i}" title="Type into the site (Enter)">${icon('zap')}Fill</button>
+      </div>
+    </div>`;
+}
+
+function renderResults() {
+  const q = $('#q').value.trim().toLowerCase();
+  const sorted = pop.passwords.slice().sort((a, b) => siteLabel(a.domain).localeCompare(siteLabel(b.domain)) || a.username.localeCompare(b.username));
+  const host = $('#results');
+  let html = '';
+  pop.rows = [];
+
+  const typedBanner = (pop.typed.pass && !q)
+    ? `<div class="typed-banner">${icon('sparkles')}<span>Save the login you just typed${pop.typed.user ? ` as <strong>${esc(pop.typed.user)}</strong>` : ''}?</span><button class="btn btn-sm" data-action="save-typed">Save</button></div>`
+    : '';
+
+  if (q) {
+    const matches = sorted.filter(p => p.domain.toLowerCase().includes(q) || p.username.toLowerCase().includes(q) || (p.category || '').toLowerCase().includes(q));
+    pop.rows = expand(matches);
+    if (pop.rows.length) {
+      html = pop.rows.map(rowHtml).join('');
+    } else {
+      const looksLikeSite = /\.[a-z]{2,}$/.test(q);
+      html = `<div class="suggest-card"><p>No logins match <strong>${esc(q)}</strong></p>
+        <button class="btn btn-sm btn-primary" data-action="show-create" data-domain="${looksLikeSite ? esc(q) : ''}">${icon('plus')}New login${looksLikeSite ? ` for ${esc(q)}` : ''}</button></div>`;
+    }
+  } else if (pop.site) {
+    const forSite = sorted.filter(p => domainMatches(p.domain, pop.site));
+    const others = sorted.filter(p => !forSite.includes(p));
+    const siteRows = expand(forSite);
+    const otherRows = expand(others);
+    pop.rows = siteRows.concat(otherRows);
+    html = typedBanner;
+    if (siteRows.length) {
+      html += `<div class="section-label">For ${esc(pop.site)}</div>` + siteRows.map(rowHtml).join('');
+    } else {
+      html += `<div class="suggest-card"><p>No saved logins for <strong>${esc(pop.site)}</strong></p>
+        <button class="btn btn-sm btn-primary" data-action="show-create" data-domain="${esc(pop.site)}">${icon('plus')}Save a login for this site</button></div>`;
+    }
+    if (otherRows.length) html += `<div class="section-label">All logins</div>` + otherRows.map((r, i) => rowHtml(r, i + siteRows.length)).join('');
+  } else {
+    pop.rows = expand(sorted);
+    html = typedBanner + (pop.rows.length
+      ? `<div class="section-label">All logins</div>` + pop.rows.map(rowHtml).join('')
+      : `<div class="empty-pop">${icon('key')}<span>Your vault is empty.</span><button class="btn btn-sm btn-primary" data-action="show-create">${icon('plus')}Add a login</button></div>`);
+  }
+  if (pop.sel >= pop.rows.length) pop.sel = Math.max(0, pop.rows.length - 1);
+  host.innerHTML = html;
+  markSelection(false);
+}
+
+function markSelection(scroll = true) {
+  $$('.row', $('#results')).forEach(el => el.classList.toggle('sel', Number(el.dataset.row) === pop.sel));
+  if (scroll) $(`.row[data-row="${pop.sel}"]`)?.scrollIntoView({ block: 'nearest' });
+}
+
+async function fill(i) {
+  const r = pop.rows[i];
+  if (!r) return;
+  // Main process hides the popup, refocuses the captured window and types the credentials
+  const res = await bridge.invoke('autotype', { username: r.username, password: r.entry.password });
+  if (res && !res.ok) toast(res.error, 'error');
+}
+
+// ── Create ──
+function openCreate(domain = '') {
+  showPane('create');
+  $('#c-domain').value = domain || pop.site || '';
+  $('#c-user').value = pop.typed.user || '';
+  const pass = $('#c-pass');
+  pass.value = pop.typed.pass || generatePassword({ length: 20 });
+  pass.type = pop.typed.pass ? 'password' : 'text';
+  $('#c-reveal').innerHTML = icon(pass.type === 'password' ? 'eye' : 'eyeOff');
+  $('#create-error').textContent = '';
+  setTimeout(() => ($('#c-domain').value ? $('#c-user') : $('#c-domain')).focus(), 20);
+}
+
+async function saveCreate(e) {
+  e.preventDefault();
+  const domain = normalizeHost($('#c-domain').value) || $('#c-domain').value.trim();
+  const username = $('#c-user').value.trim();
+  const password = $('#c-pass').value;
+  if (!domain || !username || !password) { $('#create-error').textContent = 'Fill in all three fields.'; return; }
+  try {
+    await api('/api/passwords', { method: 'POST', body: { domain, username, password } });
+    toast('Login saved');
+    pop.typed = { user: '', pass: '' };
+    pop.passwords = await api('/api/passwords');
+    showPane('list');
+    renderContext();
+    $('#q').value = '';
+    renderResults();
+    const idx = pop.rows.findIndex(r => r.entry.domain === domain && r.username === splitUsernames(username)[0]);
+    if (idx >= 0) { pop.sel = idx; markSelection(); }
+  } catch (ex) {
+    $('#create-error').textContent = ex.message;
+  }
+}
+
+// ── Generate ──
+function genValue() {
+  $('#g-length-val').textContent = $('#g-length').value;
+  const r = $('#g-length');
+  r.style.setProperty('--fill', ((r.value - r.min) / (r.max - r.min) * 100) + '%');
+  const v = generatePassword({ length: Number(r.value), upper: $('#g-upper').checked, digits: $('#g-digits').checked, symbols: $('#g-symbols').checked });
+  $('#g-value').innerHTML = colorizePassword(v);
+  $('#g-value').dataset.value = v;
+}
+
+// ── Events ──
+const actions = {
+  'close': () => bridge.invoke('popup-close'),
+  'open-main': () => bridge.invoke('open-main'),
+  'lock': async () => {
+    await bridge.invoke('lock-all').catch(() => {});
+    refresh();
+  },
+  'retry': () => refresh(),
+  'back': () => { showPane('list'); renderContext(); renderResults(); },
+  'clear-site': () => { pop.site = ''; renderContext(); renderResults(); },
+  'show-create': (el) => openCreate(el.dataset.domain || ''),
+  'save-typed': () => openCreate(pop.site),
+  'show-generate': () => { showPane('generate'); genValue(); },
+  'g-refresh': () => genValue(),
+  'g-copy': () => copySecret($('#g-value').dataset.value, 'Password copied'),
+  'g-use': () => { const v = $('#g-value').dataset.value; openCreate(pop.site); $('#c-pass').value = v; $('#c-pass').type = 'text'; },
+  'copy-user': (el) => { const r = pop.rows[Number(el.dataset.row)]; if (r) copySecret(r.username, 'Username copied'); },
+  'copy-pass': (el) => { const r = pop.rows[Number(el.dataset.row)]; if (r) copySecret(r.entry.password, 'Password copied'); },
+  'fill': (el) => fill(Number(el.dataset.row))
+};
+
+document.addEventListener('DOMContentLoaded', () => {
+  hydrateIcons();
+  onUnauthorized = () => refresh();
+
+  document.addEventListener('click', (e) => {
+    const el = e.target.closest('[data-action]');
+    if (el && !el.disabled && actions[el.dataset.action]) {
+      e.preventDefault();
+      actions[el.dataset.action](el, e);
+      return;
+    }
+    const row = e.target.closest('.row');
+    if (row) { pop.sel = Number(row.dataset.row); markSelection(false); }
+  });
+  document.addEventListener('dblclick', (e) => {
+    const row = e.target.closest('.row');
+    if (row && !e.target.closest('[data-action]')) fill(Number(row.dataset.row));
   });
 
-  if (matches.length === 0) {
-    container.innerHTML = `
-      <div class="popup-no-entry-card">
-        <div class="popup-no-entry-icon"><i class="fa-solid fa-globe"></i></div>
-        <div class="popup-no-entry-title">No entries saved for <strong>${query}</strong></div>
-        <div class="popup-no-entry-sub">Would you like to save credentials for this website?</div>
-        <button class="popup-btn-primary mt-3" onclick="showPopupCreateForm('${query}')">
-          <i class="fa-solid fa-plus"></i> Create Password Entry for ${query}
-        </button>
-      </div>`;
-    return;
-  }
+  $('#q').addEventListener('input', () => { pop.sel = 0; renderResults(); });
 
-  let html = matches.map(p => {
-    const avatarChar = p.domain ? p.domain[0].toUpperCase() : '?';
-    const scorePct = Math.round((p.strength_score || 1.0) * 100);
-    let scoreClass = 'popup-score-good';
-    if (scorePct < 50) scoreClass = 'popup-score-bad';
-    else if (scorePct < 75) scoreClass = 'popup-score-mid';
-
-    const safePw = p.password.replace(/\\/g, '\\\\').replace(/'/g, "\\'");
-    
-    // Parse usernames split by comma or slash
-    const userParts = (p.username || '').split(/[,/]/).map(u => u.trim()).filter(Boolean);
-    const primaryUser = userParts[0] || p.username || '';
-    const safePrimaryUser = primaryUser.replace(/\\/g, '\\\\').replace(/'/g, "\\'");
-
-    let userDisplayHtml = '';
-    if (userParts.length > 1) {
-      userDisplayHtml = `<div class="popup-user-chips-container">` + userParts.map(u => {
-        const safeU = u.replace(/\\/g, '\\\\').replace(/'/g, "\\'");
-        return `<span class="popup-user-chip" onclick="event.stopPropagation(); popupAutotype('${safeU}', '${safePw}')" title="AutoFill with ${u}"><i class="fa-solid fa-user"></i> ${u}</span>`;
-      }).join(' ') + `</div>`;
-    } else {
-      userDisplayHtml = `<div class="popup-result-user">${p.username}</div>`;
+  document.addEventListener('keydown', (e) => {
+    if (e.key === 'Escape') {
+      e.preventDefault();
+      if (pop.pane === 'create' || pop.pane === 'generate') actions.back();
+      else if ($('#q').value) { $('#q').value = ''; renderResults(); }
+      else bridge.invoke('popup-close');
+      return;
     }
-
-    return `
-      <div class="popup-result-card">
-        <div class="popup-result-avatar">${avatarChar}</div>
-        <div class="popup-result-info">
-          <div class="popup-result-domain">${p.domain}</div>
-          ${userDisplayHtml}
-        </div>
-        <span class="popup-result-score ${scoreClass}">${scorePct}%</span>
-        <div class="popup-result-actions">
-          <button class="popup-btn-icon" onclick="copyPopupPassword('${safePw}')" title="Copy Password"><i class="fa-solid fa-copy"></i></button>
-          <button class="popup-btn-accent" onclick="popupAutotype('${safePrimaryUser}', '${safePw}')" title="AutoFill with ${primaryUser}"><i class="fa-solid fa-bolt"></i></button>
-        </div>
-      </div>`;
-  }).join('');
-
-  // Add quick 'Save another account' button at the bottom
-  html += `
-    <div class="popup-add-more-row">
-      <button class="popup-btn-add-account" onclick="showPopupCreateForm('${query}')">
-        <i class="fa-solid fa-plus"></i> Save another account for ${query}
-      </button>
-    </div>`;
-
-  container.innerHTML = html;
-}
-
-function copyPopupPassword(pw) {
-  navigator.clipboard.writeText(pw);
-  showPopupToast('Password copied!');
-}
-
-async function popupAutotype(username, password) {
-  // Immediately close popup window so Windows OS restores focus to active browser input box
-  closePopup();
-
-  try {
-    fetch(`${API_BASE}/api/popup/autotype`, {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ username, password })
-    });
-  } catch (err) {
-    console.error('AutoType fetch failed:', err);
-  }
-}
-
-// INLINE CREATION IN POPUP
-async function showPopupCreateForm(domain = '') {
-  switchPopupTab('create');
-  const domainInput = document.getElementById('popup-create-domain');
-  const userInput = document.getElementById('popup-create-username');
-  const passInput = document.getElementById('popup-create-password');
-
-  if (domainInput) domainInput.value = domain || lastDetectedDomain || '';
-  if (userInput) userInput.value = lastTypedUser || '';
-
-  // Auto-generate password if empty
-  if (passInput && !passInput.value) {
-    await fillPopupCreateGeneratedPassword();
-  }
-}
-
-async function fillPopupCreateGeneratedPassword() {
-  const passInput = document.getElementById('popup-create-password');
-  if (!passInput) return;
-  try {
-    const res = await fetch(`${API_BASE}/api/generate`);
-    if (res.ok) {
-      const data = await res.json();
-      passInput.value = data.generated_password;
-    } else {
-      passInput.value = generateStandardPasswordString(20);
-    }
-  } catch (e) {
-    passInput.value = generateStandardPasswordString(20);
-  }
-}
-
-function togglePopupCreatePasswordVisibility() {
-  const passInput = document.getElementById('popup-create-password');
-  const icon = document.getElementById('popup-create-eye-icon');
-  if (passInput) {
-    const isPass = passInput.type === 'password';
-    passInput.type = isPass ? 'text' : 'password';
-    if (icon) {
-      icon.className = isPass ? 'fa-solid fa-eye-slash' : 'fa-solid fa-eye';
-    }
-  }
-}
-
-async function handlePopupCreateSubmit(e) {
-  e.preventDefault();
-  const domain = document.getElementById('popup-create-domain').value.trim();
-  const username = document.getElementById('popup-create-username').value.trim();
-  const password = document.getElementById('popup-create-password').value;
-
-  if (!domain || !username || !password) {
-    showPopupToast('Please fill in all fields', 'warn');
-    return;
-  }
-
-  try {
-    const res = await fetch(`${API_BASE}/api/passwords`, {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ domain, username, password })
-    });
-
-    if (res.ok) {
-      showPopupToast('Saved to vault!');
-      await loadPopupPasswords();
-
-      // Switch back to vault search tab and show the entry!
-      switchPopupTab('search');
-      const input = document.getElementById('popup-search-input');
-      if (input) {
-        input.value = domain;
-        handlePopupSearch();
+    if (pop.pane !== 'list') return;
+    if (e.key === 'ArrowDown' || e.key === 'ArrowUp') {
+      e.preventDefault();
+      if (!pop.rows.length) return;
+      pop.sel = (pop.sel + (e.key === 'ArrowDown' ? 1 : -1) + pop.rows.length) % pop.rows.length;
+      markSelection();
+    } else if (e.key === 'Enter') {
+      e.preventDefault();
+      fill(pop.sel);
+    } else if (e.ctrlKey && e.key.toLowerCase() === 'c') {
+      const input = $('#q');
+      const hasSelection = document.activeElement === input && input.selectionStart !== input.selectionEnd;
+      if (!hasSelection && pop.rows[pop.sel]) {
+        e.preventDefault();
+        copySecret(pop.rows[pop.sel].entry.password, 'Password copied');
       }
-    } else {
-      const err = await res.json().catch(() => ({}));
-      showPopupToast(err.detail || 'Failed to save entry', 'error');
+    } else if (e.ctrlKey && e.key.toLowerCase() === 'n') {
+      e.preventDefault();
+      openCreate();
     }
-  } catch (err) {
-    showPopupToast('Failed to connect to backend', 'error');
-  }
-}
+  });
 
-// GENERATOR
-function generateStandardPasswordString(length = 20) {
-  const chars = 'abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789!@#$%^&*()_+-=[]{}|;:,.<>?';
-  let pwd = '';
-  for (let i = 0; i < length; i++) {
-    pwd += chars.charAt(Math.floor(Math.random() * chars.length));
-  }
-  return pwd;
-}
-
-function popupGenerateStandard() {
-  const upper = document.getElementById('popup-gen-upper').checked;
-  const numbers = document.getElementById('popup-gen-numbers').checked;
-  const symbols = document.getElementById('popup-gen-symbols').checked;
-  const length = parseInt(document.getElementById('popup-gen-length').value, 10);
-
-  let chars = 'abcdefghijklmnopqrstuvwxyz';
-  if (upper) chars += 'ABCDEFGHIJKLMNOPQRSTUVWXYZ';
-  if (numbers) chars += '0123456789';
-  if (symbols) chars += '!@#$%^&*()_+-=[]{}|;:,.<>?';
-
-  let pwd = '';
-  for (let i = 0; i < length; i++) {
-    pwd += chars.charAt(Math.floor(Math.random() * chars.length));
-  }
-  document.getElementById('popup-gen-text').innerText = pwd;
-}
-
-async function popupGenerateSmart() {
-  try {
-    const res = await fetch(`${API_BASE}/api/generate`);
-    if (res.ok) {
-      const data = await res.json();
-      document.getElementById('popup-gen-text').innerText = data.generated_password;
-      showPopupToast(`ML Generated! Score: ${data.score.toFixed(2)}`);
-    } else {
-      popupGenerateStandard();
+  $('#unlock-form').addEventListener('submit', async (e) => {
+    e.preventDefault();
+    const input = $('#unlock-input');
+    if (!input.value) return;
+    $('#unlock-error').textContent = '';
+    input.disabled = true;
+    try {
+      await api('/api/unlock', { method: 'POST', body: { master_password: input.value } });
+      input.value = '';
+      input.disabled = false;
+      refresh();
+    } catch (ex) {
+      input.disabled = false;
+      $('#unlock-error').textContent = ex.status === 401 ? 'Incorrect master password.' : ex.message;
+      input.select();
     }
-  } catch (err) {
-    popupGenerateStandard();
-  }
-}
+  });
 
-function copyPopupGenerated() {
-  const pwd = document.getElementById('popup-gen-text').innerText;
-  if (pwd && pwd !== 'Click Generate') {
-    navigator.clipboard.writeText(pwd);
-    showPopupToast('Password copied!');
-  }
-}
+  $('#create-form').addEventListener('submit', saveCreate);
+  $('#c-reveal').addEventListener('click', () => {
+    const p = $('#c-pass');
+    p.type = p.type === 'password' ? 'text' : 'password';
+    $('#c-reveal').innerHTML = icon(p.type === 'password' ? 'eye' : 'eyeOff');
+  });
+  $('#c-gen').addEventListener('click', () => {
+    $('#c-pass').value = generatePassword({ length: 20 });
+    $('#c-pass').type = 'text';
+    $('#c-reveal').innerHTML = icon('eyeOff');
+  });
 
-// INIT & POPUP SHOWN EVENT
-document.addEventListener('DOMContentLoaded', () => {
-  loadPopupPasswords();
+  $('#g-length').addEventListener('input', genValue);
+  ['#g-upper', '#g-digits', '#g-symbols'].forEach(id => $(id).addEventListener('change', genValue));
 
-  if (ipcRenderer) {
-    ipcRenderer.on('popup-context', (event, data) => {
-      handleContextData(data);
-    });
-    ipcRenderer.on('popup-shown', () => {
-      onPopupShown();
-    });
-  }
+  bridge.on('popup-shown', () => refresh());
+  bridge.on('popup-hidden', () => {
+    // Drop decrypted data whenever the popup is dismissed
+    pop.token++;
+    pop.passwords = [];
+    pop.rows = [];
+    $('#results').innerHTML = '';
+  });
+  bridge.on('popup-error', (msg) => toast(msg, 'error'));
+  bridge.on('vault-locked', () => refresh());
 
-  onPopupShown();
+  refresh();
 });
-
-function handleContextData(data) {
-  if (!data) return;
-  lastTypedUser = data.typed_user || '';
-  const domain = extractDomainOrSite(data.browser_url, data.title);
-  if (domain) {
-    lastDetectedDomain = domain;
-    const input = document.getElementById('popup-search-input');
-    if (input) {
-      input.value = domain;
-      handlePopupSearch();
-    }
-  }
-}
-
-async function onPopupShown() {
-  const input = document.getElementById('popup-search-input');
-  if (input) {
-    input.focus();
-  }
-  await loadPopupPasswords();
-
-  try {
-    const res = await fetch(`${API_BASE}/api/popup/trigger`);
-    if (res.ok) {
-      const data = await res.json();
-      handleContextData(data);
-    }
-  } catch (e) {}
-}

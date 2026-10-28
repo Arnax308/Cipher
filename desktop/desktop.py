@@ -1,53 +1,61 @@
-import keyboard
+"""Desktop integration: target-window capture, browser URL resolution, focus handling and autotype.
+
+The global hotkey itself is owned by Electron (globalShortcut). When it fires, Electron asks the
+backend to capture the *current* foreground window before the popup is shown, so the window the
+user was working in becomes the AutoFill target.
+"""
+import ctypes
 import logging
-import time
-from pywinauto import keyboard as pykeyboard, application
 import threading
+import time
+from ctypes import wintypes
+
+import keyboard
+from pywinauto import application
 
 logger = logging.getLogger(__name__)
 
-import base64
+user32 = ctypes.windll.user32
+kernel32 = ctypes.windll.kernel32
 
 # Segment-based keylogger: captures discrete tokens, not sentences
 # Each segment is a space-free string. Tab/Enter create field-break markers.
 _current_word = []       # Characters of the word currently being typed
 _segments = []           # List of (text, delimiter) tuples — delimiter is 'space'/'tab'/'enter'/None
+_buffer_lock = threading.Lock()
+_suppress_logging = False  # True while we are autotyping, so we never record our own keystrokes
+
 
 def _is_password_like(s):
-    """Heuristic: 8+ chars with a mix of uppercase, lowercase, digits, and symbols."""
+    """Heuristic: 8+ chars with at least 3 of uppercase, lowercase, digits and symbols."""
     if len(s) < 8:
         return False
     has_upper = any(c.isupper() for c in s)
     has_lower = any(c.islower() for c in s)
     has_digit = any(c.isdigit() for c in s)
     has_symbol = any(not c.isalnum() for c in s)
-    # Require at least 3 of the 4 categories for a strong signal
     return sum([has_upper, has_lower, has_digit, has_symbol]) >= 3
+
 
 def _finalize_word(delimiter):
     """Push the current word into segments with its trailing delimiter."""
-    global _current_word
     word = "".join(_current_word).strip()
     if word:
         _segments.append((word, delimiter))
-    _current_word = []
-    # Cap segment history
+    _current_word.clear()
     if len(_segments) > 30:
         _segments.pop(0)
 
+
 def _extract_credentials():
-    """Analyze segments to find the best (username, password) candidate pair.
-    
-    Returns (guessed_user, guessed_pass) — either or both may be empty.
-    """
+    """Analyze segments to find the best (username, password) candidate pair."""
     if not _segments:
         return "", ""
 
-    # Strategy 1: Find a password-like segment, then take the tab-delimited predecessor as username
+    # Strategy 1: a password-like segment, with its tab-delimited predecessor as the username
     for i in range(len(_segments) - 1, -1, -1):
-        text, delim = _segments[i]
+        text, _ = _segments[i]
         if _is_password_like(text):
-            # Look for a tab-delimited predecessor (strong login form signal)
             username = ""
             if i > 0:
                 prev_text, prev_delim = _segments[i - 1]
@@ -55,25 +63,25 @@ def _extract_credentials():
                     username = prev_text
             return username, text
 
-    # Strategy 2: Fall back to tab/enter delimited segments (e.g. user[TAB]short_pass)
-    tab_groups = []
-    current_group = []
+    # Strategy 2: fall back to tab/enter delimited groups (e.g. user[TAB]short_pass)
+    groups, current = [], []
     for text, delim in _segments:
-        current_group.append(text)
+        current.append(text)
         if delim in ('tab', 'enter'):
-            tab_groups.append(" ".join(current_group))
-            current_group = []
-    if current_group:
-        tab_groups.append(" ".join(current_group))
-
-    if len(tab_groups) >= 2:
-        return tab_groups[-2], tab_groups[-1]
-
+            groups.append(" ".join(current))
+            current = []
+    if current:
+        groups.append(" ".join(current))
+    if len(groups) >= 2:
+        return groups[-2], groups[-1]
     return "", ""
 
+
 def keylog_callback(e):
-    if e.event_type == keyboard.KEY_DOWN:
-        if e.name in ['shift', 'ctrl', 'alt', 'win', 'cmd', 'caps lock', 'esc']:
+    if _suppress_logging or e.event_type != keyboard.KEY_DOWN or not e.name:
+        return
+    with _buffer_lock:
+        if e.name in ('shift', 'ctrl', 'alt', 'win', 'cmd', 'caps lock', 'esc'):
             return
         if len(e.name) == 1:
             _current_word.append(e.name)
@@ -83,204 +91,246 @@ def keylog_callback(e):
             _finalize_word('tab')
         elif e.name == "enter":
             _finalize_word('enter')
-        elif e.name == "backspace":
-            if _current_word:
-                _current_word.pop()
+        elif e.name == "backspace" and _current_word:
+            _current_word.pop()
+
+
+# ── Typing via SendInput ──
+# Each character is sent as a KEYEVENTF_UNICODE event. Unlike pywinauto's send_keys this involves no
+# Shift/AltGr presses (which raced and occasionally dropped the next character), works with any
+# keyboard layout, and needs no escaping of characters like + ^ % ~ ( ) { }.
+INPUT_KEYBOARD = 1
+KEYEVENTF_KEYUP = 0x0002
+KEYEVENTF_UNICODE = 0x0004
+VK_TAB = 0x09
+VK_RETURN = 0x0D
+_MODIFIER_VKS = (0x10, 0x11, 0x12, 0x5B, 0x5C)  # Shift, Ctrl, Alt, LWin, RWin
+
+
+class _KEYBDINPUT(ctypes.Structure):
+    _fields_ = [("wVk", wintypes.WORD), ("wScan", wintypes.WORD), ("dwFlags", wintypes.DWORD),
+                ("time", wintypes.DWORD), ("dwExtraInfo", ctypes.c_size_t)]
+
+
+class _MOUSEINPUT(ctypes.Structure):
+    _fields_ = [("dx", wintypes.LONG), ("dy", wintypes.LONG), ("mouseData", wintypes.DWORD),
+                ("dwFlags", wintypes.DWORD), ("time", wintypes.DWORD), ("dwExtraInfo", ctypes.c_size_t)]
+
+
+class _INPUTUNION(ctypes.Union):
+    _fields_ = [("ki", _KEYBDINPUT), ("mi", _MOUSEINPUT)]  # mouse member sizes the union correctly
+
+
+class _INPUT(ctypes.Structure):
+    _fields_ = [("type", wintypes.DWORD), ("u", _INPUTUNION)]
+
+
+def _key_input(vk=0, scan=0, flags=0):
+    return _INPUT(type=INPUT_KEYBOARD, u=_INPUTUNION(ki=_KEYBDINPUT(wVk=vk, wScan=scan, dwFlags=flags, time=0, dwExtraInfo=0)))
+
+
+def _send_inputs(*inputs):
+    arr = (_INPUT * len(inputs))(*inputs)
+    return user32.SendInput(len(inputs), arr, ctypes.sizeof(_INPUT))
+
+
+def press_key(vk):
+    _send_inputs(_key_input(vk=vk), _key_input(vk=vk, flags=KEYEVENTF_KEYUP))
+
+
+def type_text(text: str, delay: float = 0.008):
+    for ch in text:
+        if ch == "\t":
+            press_key(VK_TAB)
+        elif ch in "\r\n":
+            press_key(VK_RETURN)
+        else:
+            units = ch.encode("utf-16-le")
+            for i in range(0, len(units), 2):  # astral characters need a surrogate pair
+                code = int.from_bytes(units[i:i + 2], "little")
+                _send_inputs(_key_input(scan=code, flags=KEYEVENTF_UNICODE),
+                             _key_input(scan=code, flags=KEYEVENTF_UNICODE | KEYEVENTF_KEYUP))
+        time.sleep(delay)
+
+
+def wait_for_modifiers_released(timeout: float = 1.5):
+    """Held Ctrl/Shift/Alt (e.g. from the hotkey) would turn typed characters into shortcuts."""
+    deadline = time.time() + timeout
+    while time.time() < deadline:
+        if not any(user32.GetAsyncKeyState(vk) & 0x8000 for vk in _MODIFIER_VKS):
+            return
+        time.sleep(0.03)
+
+
+def _window_title(hwnd) -> str:
+    length = user32.GetWindowTextLengthW(hwnd)
+    buff = ctypes.create_unicode_buffer(length + 1)
+    user32.GetWindowTextW(hwnd, buff, length + 1)
+    return buff.value
+
+
+def _window_pid(hwnd) -> int:
+    pid = ctypes.c_ulong(0)
+    user32.GetWindowThreadProcessId(hwnd, ctypes.byref(pid))
+    return pid.value
+
+
+def force_foreground(hwnd) -> bool:
+    """Bring a window to the foreground even when our process does not own the current foreground.
+
+    Windows refuses SetForegroundWindow from background processes; temporarily attaching our input
+    queue to the foreground thread's lifts that restriction.
+    """
+    if not hwnd or not user32.IsWindow(hwnd):
+        return False
+    if user32.GetForegroundWindow() == hwnd:
+        return True
+    if user32.IsIconic(hwnd):
+        user32.ShowWindow(hwnd, 9)  # SW_RESTORE
+
+    fg = user32.GetForegroundWindow()
+    fg_thread = user32.GetWindowThreadProcessId(fg, None) if fg else 0
+    our_thread = kernel32.GetCurrentThreadId()
+    target_thread = user32.GetWindowThreadProcessId(hwnd, None)
+    attached = []
+    try:
+        for t in {fg_thread, target_thread}:
+            if t and t != our_thread and user32.AttachThreadInput(our_thread, t, True):
+                attached.append(t)
+        user32.BringWindowToTop(hwnd)
+        user32.SetForegroundWindow(hwnd)
+        user32.SetFocus(hwnd)
+    finally:
+        for t in attached:
+            user32.AttachThreadInput(our_thread, t, False)
+
+    if user32.GetForegroundWindow() != hwnd:
+        # Last resort: a synthetic ALT tap grants this process foreground rights
+        user32.keybd_event(0x12, 0, 0, 0)
+        user32.keybd_event(0x12, 0, 2, 0)
+        user32.SetForegroundWindow(hwnd)
+    return user32.GetForegroundWindow() == hwnd
+
 
 class DesktopIntegration:
-    def __init__(self, on_hotkey_callback):
-        self.on_hotkey_callback = on_hotkey_callback
-        self.active_window_before_search = None
-        self._listener_thread = None
-        self._active_hotkey = "ctrl+shift+l"
-        self._hotkey_lock = threading.Lock()
-        self._watchdog_running = False
+    def __init__(self):
+        self.target_hwnd = 0
+        self.target_title = ""
+        self.typed_user = ""
+        self.typed_pass = ""
+        self.captured_at = 0.0
+        self._url_cache = {}  # hwnd -> (title, url)
+        self._lock = threading.Lock()
 
-    def _setup_keylogger(self):
-        try: keyboard.hook(keylog_callback)
-        except: pass
+    def start_listener(self):
+        try:
+            keyboard.unhook(keylog_callback)
+        except Exception:
+            pass
+        try:
+            keyboard.hook(keylog_callback)
+        except Exception as exc:
+            logger.warning(f"Keyboard hook unavailable: {exc}")
 
-    def start_listener(self, hotkey="ctrl+shift+l"):
-        logger.info("Setting up desktop agent keylogger")
-        with self._hotkey_lock:
-            self._active_hotkey = hotkey
-            try:
-                keyboard.unhook(keylog_callback)
-            except:
-                pass
-            self._setup_keylogger()
+    def capture_target(self, own_pids=()):
+        """Record the window the user was in when they pressed the hotkey. Must be fast."""
+        hwnd = user32.GetForegroundWindow()
+        if hwnd and _window_pid(hwnd) in own_pids:
+            # Our own window is in front (e.g. the main Valtr window); keep the previous target
+            hwnd = self.target_hwnd if user32.IsWindow(self.target_hwnd) else 0
 
-    def re_register(self):
-        """Re-register the keylogger hook if needed."""
-        with self._hotkey_lock:
-            try:
-                keyboard.unhook(keylog_callback)
-            except:
-                pass
-            self._setup_keylogger()
+        with _buffer_lock:
+            _finalize_word(None)
+            user_cand, pass_cand = _extract_credentials()
+            _current_word.clear()
+            _segments.clear()
 
-    def prepare_context(self):
-        """Captures active foreground window and credential candidates when hotkey is pressed."""
-        import ctypes
+        with self._lock:
+            self.target_hwnd = hwnd or 0
+            self.target_title = _window_title(hwnd) if hwnd else ""
+            self.typed_user = user_cand
+            self.typed_pass = pass_cand
+            self.captured_at = time.time()
+        return self.target_title
 
-        self.active_window_before_search = ctypes.windll.user32.GetForegroundWindow()
-        hwnd = self.active_window_before_search
-        title = self._get_window_title(hwnd) if hwnd else ""
-        browser_url = self._get_browser_url(hwnd) if hwnd else ""
+    def context(self):
+        """Return the captured context, resolving the browser URL (slow UIA call) on demand."""
+        with self._lock:
+            hwnd, title = self.target_hwnd, self.target_title
+            data = {
+                "title": title,
+                "typed_user": self.typed_user,
+                "typed_pass": self.typed_pass,
+                "timestamp": self.captured_at,
+            }
+        data["browser_url"] = self._resolve_url(hwnd, title) if hwnd else ""
+        data["has_target"] = bool(hwnd)
+        return data
 
-        _finalize_word(None)
-        guessed_user, guessed_pass = _extract_credentials()
-
-        typed_string = f"{guessed_user}\t{guessed_pass}"
-        b64_typed = base64.b64encode(typed_string.encode('utf-8')).decode('utf-8')
-
-        _current_word.clear()
-        _segments.clear()
-
-        if self.on_hotkey_callback:
-            self.on_hotkey_callback(title, hwnd, b64_typed, browser_url)
-
-        return {
-            "title": title,
-            "hwnd": hwnd,
-            "browser_url": browser_url,
-            "typed_user": guessed_user,
-            "typed_pass": guessed_pass,
-            "timestamp": time.time()
-        }
-
-    def _hotkey_watchdog(self):
-        """Periodically re-register the hotkey to survive Windows unhooking.
-        
-        Windows can silently remove low-level keyboard hooks if the hook
-        thread's message pump stalls (e.g. when the app window is hidden).
-        This watchdog ensures the hook is always alive.
-        """
-        while True:
-            time.sleep(30)
-            try:
-                self.re_register()
-            except Exception as exc:
-                logger.error(f"Watchdog failed to re-register hotkey: {exc}")
-
-    def _get_window_title(self, hwnd):
-        import ctypes
-        length = ctypes.windll.user32.GetWindowTextLengthW(hwnd)
-        buff = ctypes.create_unicode_buffer(length + 1)
-        ctypes.windll.user32.GetWindowTextW(hwnd, buff, length + 1)
-        return buff.value
+    def _resolve_url(self, hwnd, title):
+        cached = self._url_cache.get(hwnd)
+        if cached and cached[0] == title:
+            return cached[1]
+        url = self._get_browser_url(hwnd)
+        self._url_cache[hwnd] = (title, url)
+        if len(self._url_cache) > 32:
+            self._url_cache.pop(next(iter(self._url_cache)))
+        return url
 
     def _get_browser_url(self, hwnd):
-        """Extract the actual URL from browser address bar via Windows UI Automation.
-        
-        Supports Chrome, Edge, Firefox. Returns empty string if not a browser or extraction fails.
-        """
+        """Extract the URL from a Chromium/Firefox address bar via UI Automation. '' if not a browser."""
         try:
-            app = application.Application(backend="uia").connect(handle=hwnd)
-            win = app.top_window()
-            title = win.window_text().lower()
-            
-            # Try common address bar element names for each browser
-            address_bar_names = [
-                "Address and search bar",    # Chrome / Edge
-                "Search or enter address",   # Firefox
-                "Search with Google or enter address",  # Chrome variants
-            ]
-            
-            for name in address_bar_names:
+            win = application.Application(backend="uia").connect(handle=hwnd).window(handle=hwnd)
+            for name in ("Address and search bar", "Search or enter address",
+                         "Search with Google or enter address"):
                 try:
-                    bar = win.child_window(title=name, control_type="Edit")
-                    url = bar.get_value()
+                    url = win.child_window(title=name, control_type="Edit").get_value()
                     if url:
-                        # Chrome/Edge sometimes omit the scheme
-                        if not url.startswith(('http://', 'https://')):
-                            url = 'https://' + url
-                        return url
+                        return url if url.startswith(('http://', 'https://')) else 'https://' + url
                 except Exception:
                     continue
-            
-            # Fallback: try to find any Edit control that looks like a URL
-            try:
-                for ctrl in win.descendants(control_type="Edit"):
-                    val = ctrl.get_value()
-                    if val and ('.' in val) and (' ' not in val) and len(val) < 2048:
-                        if not val.startswith(('http://', 'https://')):
-                            val = 'https://' + val
-                        return val
-            except Exception:
-                pass
-                
         except Exception:
             pass
         return ""
 
-    def _summon_search(self):
-        logger.info("Hotkey pressed. Summoning Flet UI Overlay...")
+    def autotype(self, username: str, password: str, submit: bool = True):
+        """Type credentials into the captured target window. Returns (ok, message)."""
+        global _suppress_logging
+        hwnd = self.target_hwnd
+        if not hwnd or not user32.IsWindow(hwnd):
+            return False, "The window you were using is gone. Click into the login form and press the hotkey again."
 
-        import ctypes
-
-        self.active_window_before_search = ctypes.windll.user32.GetForegroundWindow()
-        hwnd = self.active_window_before_search
-        title = self._get_window_title(hwnd)
-
-        # Finalize any in-progress word, then extract credential candidates
-        _finalize_word(None)
-        guessed_user, guessed_pass = _extract_credentials()
-
-        # Encode as tab-separated pair
-        typed_string = f"{guessed_user}\t{guessed_pass}"
-        b64_typed = base64.b64encode(typed_string.encode('utf-8')).decode('utf-8')
-
-        # Clear state for next session
-        _current_word.clear()
-        _segments.clear()
-
-        if self.on_hotkey_callback:
-            self.on_hotkey_callback(title, hwnd, b64_typed, "")
-
-
-    def autotype(self, username, password):
-        """Auto-types the credentials into the previous active window."""
-        # Ensure only ONE username is typed if string contains multiple usernames (comma or slash separated)
-        clean_user = username or ""
-        for delim in [',', '/']:
-            if delim in clean_user:
-                clean_user = clean_user.split(delim)[0]
-        clean_user = clean_user.strip()
-
-        logger.info(f"Auto-typing single username '{clean_user}'...")
-        
-        # Brief pause to allow Electron popup to hide so Windows OS returns focus to target application
+        # Give Electron a moment to hide the popup so Windows can hand focus back
         time.sleep(0.15)
+        if not force_foreground(hwnd):
+            time.sleep(0.2)
+            if user32.GetForegroundWindow() != hwnd:
+                # Never type a password into whatever window happens to be in front
+                return False, "Couldn't focus the target window. Click into it and try again."
+        wait_for_modifiers_released()
+        time.sleep(0.05)
 
-        if self.active_window_before_search:
-            try:
-                import ctypes
-                user32 = ctypes.windll.user32
-                hwnd = self.active_window_before_search
-
-                # Use native Win32 API to bring target app to foreground without resetting element focus
-                if user32.IsWindow(hwnd):
-                    user32.ShowWindow(hwnd, 9) # SW_RESTORE / SW_SHOW
-                    user32.SetForegroundWindow(hwnd)
-                    time.sleep(0.1)
-
-                # Type single username, tab, type password, enter
-                pykeyboard.send_keys(clean_user, with_spaces=True)
+        _suppress_logging = True
+        try:
+            if username:
+                type_text(username)
+                time.sleep(0.03)
+                press_key(VK_TAB)
                 time.sleep(0.05)
-                pykeyboard.send_keys("{TAB}")
+            type_text(password)
+            if submit:
                 time.sleep(0.05)
-                pykeyboard.send_keys(password, with_spaces=True)
-                time.sleep(0.05)
-                pykeyboard.send_keys("{ENTER}")
-                
-            except Exception as e:
-                logger.error(f"Failed to auto-type: {e}")
-        else:
-            logger.warning("No active window to auto-type into.")
+                press_key(VK_RETURN)
+        except Exception as exc:
+            logger.error(f"Failed to auto-type: {exc}")
+            return False, "Auto-type failed."
+        finally:
+            time.sleep(0.05)
+            _suppress_logging = False
+            with _buffer_lock:
+                _current_word.clear()
+                _segments.clear()
+        return True, "Credentials typed."
 
-desktop_agent = DesktopIntegration(None)
 
-def set_overlay_callback(callback):
-    desktop_agent.on_hotkey_callback = callback
-    desktop_agent.start_listener()
+desktop_agent = DesktopIntegration()
