@@ -160,6 +160,7 @@ POPUP_POSITIONS = {"cursor", "center", "top_left", "top_right", "bottom_left", "
 @app.on_event("startup")
 def startup():
     database.init_db()
+    database.write_rotation_file()  # for Motion: rotation dates as of now
     # Older builds dumped keystroke-buffer credentials here in plaintext; make sure it is gone
     try:
         os.remove(os.path.join(os.environ.get("TEMP", "."), "valtr_popup_trigger.json"))

@@ -1,10 +1,14 @@
 import sqlite3
 import os
 import json
-from datetime import datetime
+from datetime import datetime, timedelta
 
 BASE_DIR = os.path.dirname(os.path.abspath(__file__))
 DB_PATH = os.environ.get("VALTR_DB", os.path.join(BASE_DIR, "vault.db"))
+# When each password is due for rotation, for Motion (the task app) to remind you. Only the site
+# and the date: never usernames or passwords. The site names are already unencrypted in vault.db.
+ROTATION_FILE = os.environ.get("VALTR_ROTATION_FILE", os.path.join(os.path.dirname(DB_PATH), "rotation.json"))
+DEFAULT_TTL_DAYS = 365  # as the vault's health check (web_ui/app.js computeFlags)
 
 def _connect():
     return sqlite3.connect(DB_PATH, timeout=10)
@@ -94,6 +98,7 @@ def wipe_all():
     conn.execute("DELETE FROM security_logs")
     conn.commit()
     conn.close()
+    write_rotation_file()
 
 def get_password_by_id(p_id: int):
     return next((r for r in get_passwords() if r["id"] == p_id), None)
@@ -116,6 +121,33 @@ def get_config(key: str):
 def is_vault_setup() -> bool:
     return get_config('salt') is not None
 
+def write_rotation_file():
+    """Rewrite rotation.json from the vault. Never raises: a reminder file must not break saving."""
+    try:
+        conn = _connect()
+        rows = conn.execute('SELECT id, domain, created_at, updated_at, ttl_days FROM passwords').fetchall()
+        conn.close()
+        items = []
+        for pid, domain, created_at, updated_at, ttl_days in rows:
+            try:
+                changed = datetime.fromisoformat(updated_at or created_at)
+            except (TypeError, ValueError):
+                continue
+            ttl = ttl_days or DEFAULT_TTL_DAYS
+            items.append({
+                "id": pid,
+                "site": domain,
+                "changed": changed.date().isoformat(),
+                "due": (changed + timedelta(days=ttl)).date().isoformat(),
+            })
+        out = {"app": "valtr", "version": 1, "written_at": datetime.now().isoformat(timespec="seconds"), "passwords": items}
+        tmp = ROTATION_FILE + ".tmp"
+        with open(tmp, "w", encoding="utf-8") as f:
+            json.dump(out, f, indent=1)
+        os.replace(tmp, ROTATION_FILE)
+    except Exception:
+        pass
+
 def add_password(domain: str, username: str, enc_pass: str, nonce: str, ttl_days: int, strength_score: float, note_id: int = None, history: str = '[]', category: str = None):
     conn = _connect()
     cursor = conn.cursor()
@@ -126,6 +158,7 @@ def add_password(domain: str, username: str, enc_pass: str, nonce: str, ttl_days
     ''', (domain, username, enc_pass, nonce, now, now, ttl_days, strength_score, note_id, history, category))
     conn.commit()
     conn.close()
+    write_rotation_file()
 
 def update_password(p_id: int, domain: str, username: str, enc_pass: str, nonce: str, ttl_days: int, strength_score: float, note_id: int = None, history: str = '[]', category: str = None, password_changed: bool = True):
     conn = _connect()
@@ -140,6 +173,7 @@ def update_password(p_id: int, domain: str, username: str, enc_pass: str, nonce:
         cursor.execute('UPDATE passwords SET updated_at = ? WHERE id = ?', (datetime.now().isoformat(), p_id))
     conn.commit()
     conn.close()
+    write_rotation_file()
 
 def delete_password(p_id: int):
     conn = _connect()
@@ -147,6 +181,7 @@ def delete_password(p_id: int):
     cursor.execute('DELETE FROM passwords WHERE id = ?', (p_id,))
     conn.commit()
     conn.close()
+    write_rotation_file()
 
 def get_passwords():
     conn = _connect()
