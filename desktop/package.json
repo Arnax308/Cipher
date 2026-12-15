@@ -1,7 +1,7 @@
 {
-  "name": "valtr-desktop",
+  "name": "cipher-desktop",
   "version": "1.0.0",
-  "description": "Valtr - ML Powered Password Manager",
+  "description": "Cipher - ML Powered Password Manager",
   "main": "electron_main.js",
   "scripts": {
     "start": "electron electron_main.js"

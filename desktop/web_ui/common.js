@@ -21,7 +21,7 @@ async function api(path, { method = 'GET', body } = {}) {
       body: body !== undefined ? JSON.stringify(body) : undefined
     });
   } catch (e) {
-    throw new ApiError(0, "Can't reach the Valtr backend.");
+    throw new ApiError(0, "Can't reach the Cipher backend.");
   }
   let data = null;
   try { data = await res.json(); } catch (e) { /* empty body */ }
@@ -237,14 +237,106 @@ function splitUsernames(username) {
   return String(username || '').split(/\s*[,/]\s*/).map(u => u.trim()).filter(Boolean);
 }
 
-// Does a vault entry belong to the detected site? Matches subdomains both ways (login.github.com ~ github.com)
-function domainMatches(entryDomain, site) {
-  const a = normalizeHost(entryDomain);
-  const b = normalizeHost(site);
+// ── SITE MATCHING (which saved logins belong to the site the hotkey was pressed on) ──
+// Two hosts are the same site when they share a registrable domain: login.github.com ~ github.com,
+// mail.google.co.uk ~ google.co.uk. Never by name alone across endings (paypal.com is not
+// paypal.xyz: that is how lookalike phishing sites work), and never across hosting platforms
+// where every subdomain belongs to someone else (alice.github.io is not github.com).
+
+// Endings where the registrable domain is one label longer (bbc.co.uk, not co.uk)
+const MULTI_SUFFIXES = new Set([
+  'co.uk', 'org.uk', 'ac.uk', 'gov.uk', 'me.uk', 'co.in', 'net.in', 'org.in', 'ac.in', 'gov.in', 'edu.in', 'res.in',
+  'com.au', 'net.au', 'org.au', 'edu.au', 'co.nz', 'co.jp', 'ne.jp', 'or.jp', 'com.br', 'com.mx', 'com.sg', 'com.tr',
+  'co.za', 'com.cn', 'com.hk', 'co.kr', 'com.ar', 'com.my', 'com.ph', 'com.pk', 'com.ng', 'com.eg', 'co.id', 'com.tw', 'com.vn'
+]);
+// Platforms that host other people's sites, one per subdomain
+const SHARED_HOSTS = new Set([
+  'github.io', 'gitlab.io', 'vercel.app', 'netlify.app', 'pages.dev', 'workers.dev', 'herokuapp.com', 'web.app',
+  'firebaseapp.com', 'appspot.com', 'blogspot.com', 'wordpress.com', 'azurewebsites.net', 'cloudfront.net', 'onrender.com',
+  'glitch.me', 'replit.app', 'repl.co', 'notion.site', 'substack.com', 'tumblr.com', 'myshopify.com', 'wixsite.com',
+  'weebly.com', 'neocities.org', 'surge.sh', 'fly.dev', 'up.railway.app', 's3.amazonaws.com', 'translate.goog', 'ngrok.io',
+  'ngrok-free.app', 'streamlit.app', 'hf.space', 'sharepoint.com'
+]);
+// Different domains that share one sign-in
+const LOGIN_GROUPS = [
+  ['google.com', 'gmail.com', 'youtube.com'],
+  ['microsoft.com', 'live.com', 'outlook.com', 'hotmail.com', 'office.com', 'microsoftonline.com', 'microsoft365.com', 'xbox.com', 'skype.com', 'bing.com'],
+  ['x.com', 'twitter.com'],
+  ['facebook.com', 'messenger.com'],
+  ['apple.com', 'icloud.com'],
+  ['steampowered.com', 'steamcommunity.com'],
+  ['epicgames.com', 'unrealengine.com'],
+  ['atlassian.com', 'atlassian.net', 'bitbucket.org'],
+  ['riotgames.com', 'leagueoflegends.com', 'playvalorant.com'],
+  ['ubisoft.com', 'ubi.com'],
+  ['playstation.com', 'sonyentertainmentnetwork.com']
+];
+const LOGIN_GROUP = new Map(LOGIN_GROUPS.flatMap((g, i) => g.map(d => [d, i])));
+// Apps and page titles that name a site without showing its address
+const KNOWN_SITES = {
+  github: 'github.com', google: 'google.com', gmail: 'google.com', youtube: 'youtube.com', facebook: 'facebook.com',
+  instagram: 'instagram.com', twitter: 'x.com', reddit: 'reddit.com', netflix: 'netflix.com', linkedin: 'linkedin.com',
+  microsoft: 'microsoft.com', outlook: 'outlook.com', discord: 'discord.com', spotify: 'spotify.com', amazon: 'amazon.com',
+  steam: 'steampowered.com', 'epic games': 'epicgames.com', notion: 'notion.so', figma: 'figma.com', zoom: 'zoom.us',
+  ubisoft: 'ubisoft.com', 'nexus mods': 'nexusmods.com', riot: 'riotgames.com', 'riot client': 'riotgames.com',
+  twitch: 'twitch.tv', apple: 'apple.com', whatsapp: 'whatsapp.com', telegram: 'telegram.org', slack: 'slack.com',
+  battle: 'battle.net', 'battle.net': 'battle.net', 'ea app': 'ea.com', origin: 'ea.com', chatgpt: 'chatgpt.com', claude: 'claude.ai'
+};
+// Words that look like a domain in a window title but are file names (app.py, notes.md)
+const FILE_ENDINGS = new Set(['py', 'js', 'ts', 'md', 'txt', 'json', 'html', 'htm', 'css', 'pdf', 'doc', 'docx', 'xls', 'xlsx',
+  'ppt', 'pptx', 'png', 'jpg', 'jpeg', 'gif', 'svg', 'csv', 'zip', 'exe', 'bat', 'ps1', 'sh', 'yml', 'yaml', 'xml', 'log',
+  'cpp', 'java', 'rs', 'go', 'rb', 'php', 'sql', 'db', 'ipynb', 'tsx', 'jsx', 'mp4', 'mp3', 'wav', 'mkv', 'dll', 'lnk', 'ini', 'cfg', 'toml', 'lock']);
+
+const IPV4 = /^\d{1,3}(\.\d{1,3}){3}$/;
+
+/** The registrable domain of a host: "accounts.google.co.uk" -> "google.co.uk", "alice.github.io" -> "alice.github.io". */
+function siteKey(value) {
+  const host = normalizeHost(value);
+  if (!host || !host.includes('.') || IPV4.test(host)) return host;
+  const parts = host.split('.');
+  for (const n of [3, 2]) {
+    const suffix = parts.slice(-n).join('.');
+    if (SHARED_HOSTS.has(suffix)) return parts.length > n ? parts.slice(-(n + 1)).join('.') : suffix;
+  }
+  return parts.slice(MULTI_SUFFIXES.has(parts.slice(-2).join('.')) ? -3 : -2).join('.');
+}
+
+function sameLogin(a, b) {
   if (!a || !b) return false;
-  if (a === b || a.endsWith('.' + b) || b.endsWith('.' + a)) return true;
-  const core = h => h.split('.').slice(-2, -1)[0] || h;
-  return core(a).length > 3 && core(a) === core(b);
+  if (a === b) return true;
+  const g = LOGIN_GROUP.get(a);
+  return g !== undefined && g === LOGIN_GROUP.get(b);
+}
+
+/** Does a vault entry belong to the detected site? The entry may hold a host or just a name ("GitHub", "Epic Games"). */
+function domainMatches(entryDomain, site) {
+  const b = siteKey(site);
+  if (!b || !b.includes('.')) return false;
+  const raw = normalizeHost(entryDomain);
+  if (!raw) return false;
+  if (raw.includes('.')) return sameLogin(siteKey(raw), b);
+  const name = String(entryDomain).trim().toLowerCase();
+  if (KNOWN_SITES[name]) return sameLogin(siteKey(KNOWN_SITES[name]), b);
+  const flat = name.replace(/[^a-z0-9]/g, '');
+  return flat.length > 3 && flat === b.split('.')[0].replace(/-/g, '');
+}
+
+/** The site the hotkey was pressed on: the browser's address bar, else what the window title names. */
+function siteFromContext(ctx) {
+  const host = normalizeHost(ctx.browser_url);
+  if (host && host.includes('.') && host !== 'localhost') return host;
+  // Drop the browser's own name ("… - Google Chrome", "… - Personal - Microsoft Edge"): it isn't the site
+  const title = String(ctx.title || '').toLowerCase().replace(/\u200b/g, '')
+    .replace(/\s[-\u2013\u2014]\s(?:[^-\u2013\u2014]*\s[-\u2013\u2014]\s)?(?:google chrome|microsoft edge|mozilla firefox|brave|opera(?: gx)?|vivaldi|chromium|thorium|arc|zen browser|zen|librewolf|waterfox|floorp)$/, '');
+  if (ctx.is_browser !== false) { // a page title may carry its address ("example.com - Sign in")
+    for (const m of title.matchAll(/(?:^|[^a-z0-9.@-])((?:[a-z0-9-]+\.)+([a-z]{2,}))(?![a-z0-9@-])/g)) {
+      if (!FILE_ENDINGS.has(m[2])) return normalizeHost(m[1]);
+    }
+  }
+  for (const [k, v] of Object.entries(KNOWN_SITES)) {
+    if (new RegExp(`(^|[^a-z0-9])${k.replace(/[.]/g, '\\.')}($|[^a-z0-9])`).test(title)) return v;
+  }
+  return '';
 }
 
 // ── TIME ──

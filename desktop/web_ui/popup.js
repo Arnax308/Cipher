@@ -1,4 +1,4 @@
-// ── Valtr quick-access popup ──
+// ── Cipher quick-access popup ──
 const pop = {
   passwords: [],
   site: '',          // host detected from the window the hotkey was pressed in
@@ -10,23 +10,7 @@ const pop = {
   token: 0           // bumps on every show so stale context responses are ignored
 };
 
-const KNOWN_TITLES = {
-  github: 'github.com', google: 'google.com', gmail: 'google.com', youtube: 'youtube.com', facebook: 'facebook.com',
-  instagram: 'instagram.com', twitter: 'x.com', reddit: 'reddit.com', netflix: 'netflix.com', linkedin: 'linkedin.com',
-  microsoft: 'microsoft.com', outlook: 'outlook.com', discord: 'discord.com', spotify: 'spotify.com', amazon: 'amazon.com',
-  steam: 'steampowered.com', 'epic games': 'epicgames.com', notion: 'notion.so', figma: 'figma.com', zoom: 'zoom.us',
-  ubisoft: 'ubisoft.com', nexus: 'nexusmods.com', riot: 'riotgames.com', twitch: 'twitch.tv', apple: 'apple.com'
-};
-
-function siteFromContext(ctx) {
-  const host = normalizeHost(ctx.browser_url);
-  if (host && host.includes('.') && !/^(newtab|localhost)$/.test(host)) return host;
-  const title = (ctx.title || '').toLowerCase();
-  const m = title.match(/\b([a-z0-9-]+(?:\.[a-z0-9-]+)*\.[a-z]{2,})\b/);
-  if (m) return normalizeHost(m[1]);
-  for (const [k, v] of Object.entries(KNOWN_TITLES)) if (title.includes(k)) return v;
-  return '';
-}
+// siteFromContext and domainMatches live in common.js
 
 // ── Panes ──
 function showPane(name) {
@@ -57,7 +41,7 @@ async function refresh() {
   if (!status.is_setup || !status.is_unlocked) {
     renderContext();
     showPane('locked');
-    $('#unlock-error').textContent = status.is_setup ? '' : 'Create your vault in the main Valtr window first.';
+    $('#unlock-error').textContent = status.is_setup ? '' : 'Create your vault in the main Cipher window first.';
     $('#unlock-input').disabled = !status.is_setup;
     $('#unlock-input').value = '';
     setTimeout(() => $('#unlock-input').focus(), 30);

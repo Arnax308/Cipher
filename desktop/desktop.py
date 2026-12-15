@@ -316,9 +316,15 @@ class UrlResolver:
     @staticmethod
     def _normalise(url: str) -> str:
         url = url.strip()
-        if not url or " " in url or "." not in url:
+        if not url or " " in url:
             return ""  # empty, or the user is typing a search query
-        return url if "://" in url else "https://" + url
+        if "://" in url:
+            scheme = url.split("://", 1)[0].lower()
+            # chrome://settings, edge://newtab, file:///C:/..., view-source: are not sites
+            return url if scheme in ("http", "https") else ""
+        if "." not in url.split("/", 1)[0]:
+            return ""  # "localhost:3000", "newtab", a one-word search
+        return "https://" + url
 
 
 url_resolver = UrlResolver()
@@ -331,6 +337,7 @@ class DesktopIntegration:
         self.typed_user = ""
         self.typed_pass = ""
         self.captured_at = 0.0
+        self.is_browser = False
         self._url_future = None  # URL lookup started by capture_target
         self._lock = threading.Lock()
 
@@ -348,7 +355,7 @@ class DesktopIntegration:
         """Record the window the user was in when they pressed the hotkey. Must be fast."""
         hwnd = user32.GetForegroundWindow()
         if hwnd and _window_pid(hwnd) in own_pids:
-            # Our own window is in front (e.g. the main Valtr window); keep the previous target
+            # Our own window is in front (e.g. the main Cipher window); keep the previous target
             hwnd = self.target_hwnd if user32.IsWindow(self.target_hwnd) else 0
 
         with _buffer_lock:
@@ -360,6 +367,7 @@ class DesktopIntegration:
         with self._lock:
             self.target_hwnd = hwnd or 0
             self.target_title = _window_title(hwnd) if hwnd else ""
+            self.is_browser = bool(hwnd) and _process_exe(_window_pid(hwnd)) in _BROWSER_EXES
             self.typed_user = user_cand
             self.typed_pass = pass_cand
             self.captured_at = time.time()
@@ -373,6 +381,7 @@ class DesktopIntegration:
             hwnd, future = self.target_hwnd, self._url_future
             data = {
                 "title": self.target_title,
+                "is_browser": self.is_browser,
                 "typed_user": self.typed_user,
                 "typed_pass": self.typed_pass,
                 "timestamp": self.captured_at,

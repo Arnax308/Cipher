@@ -4,7 +4,7 @@
   <meta charset="UTF-8">
   <meta name="viewport" content="width=device-width, initial-scale=1.0">
   <meta http-equiv="Content-Security-Policy" content="default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data:; connect-src http://127.0.0.1:5000">
-  <title>Valtr Quick Access</title>
+  <title>Cipher Quick Access</title>
   <link rel="stylesheet" href="base.css">
   <link rel="stylesheet" href="popup_styles.css">
 </head>
@@ -15,7 +15,7 @@
         <i data-icon="search"></i>
         <input id="q" type="text" placeholder="Search your vault" autocomplete="off" spellcheck="false">
       </div>
-      <button class="icon-btn" data-action="open-main" title="Open Valtr"><i data-icon="external"></i></button>
+      <button class="icon-btn" data-action="open-main" title="Open Cipher"><i data-icon="external"></i></button>
       <button class="icon-btn" data-action="close" title="Close (Esc)"><i data-icon="x"></i></button>
     </header>
 
@@ -31,7 +31,7 @@
       <section class="pane hidden" id="pane-locked">
         <form class="locked" id="unlock-form" autocomplete="off">
           <div class="lock-badge"><i data-icon="lock"></i></div>
-          <h2>Valtr is locked</h2>
+          <h2>Cipher is locked</h2>
           <p class="muted">Unlock to fill passwords on this site.</p>
           <div class="input-group">
             <input class="input" id="unlock-input" type="password" placeholder="Master password">
@@ -46,7 +46,7 @@
         <div class="locked">
           <div class="lock-badge warn"><i data-icon="alert"></i></div>
           <h2>Backend not reachable</h2>
-          <p class="muted">Valtr's local service isn't responding yet.</p>
+          <p class="muted">Cipher's local service isn't responding yet.</p>
           <button class="btn" data-action="retry"><i data-icon="refresh"></i>Try again</button>
         </div>
       </section>

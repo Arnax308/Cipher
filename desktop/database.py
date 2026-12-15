@@ -76,6 +76,8 @@ def init_db():
         "ALTER TABLE passwords ADD COLUMN note_id INTEGER",
         "ALTER TABLE passwords ADD COLUMN history TEXT DEFAULT '[]'",
         "ALTER TABLE passwords ADD COLUMN category TEXT DEFAULT NULL",
+        # "Don't care": a login kept for the record, never rotated (no expiry warnings, no Motion task)
+        "ALTER TABLE passwords ADD COLUMN dont_care INTEGER DEFAULT 0",
     ]
     for stmt in migrations:
         try:
@@ -125,10 +127,12 @@ def write_rotation_file():
     """Rewrite rotation.json from the vault. Never raises: a reminder file must not break saving."""
     try:
         conn = _connect()
-        rows = conn.execute('SELECT id, domain, created_at, updated_at, ttl_days FROM passwords').fetchall()
+        rows = conn.execute('SELECT id, domain, created_at, updated_at, ttl_days, dont_care FROM passwords').fetchall()
         conn.close()
         items = []
-        for pid, domain, created_at, updated_at, ttl_days in rows:
+        for pid, domain, created_at, updated_at, ttl_days, dont_care in rows:
+            if dont_care:
+                continue  # marked "don't care": no rotation reminders
             try:
                 changed = datetime.fromisoformat(updated_at or created_at)
             except (TypeError, ValueError):
@@ -175,6 +179,15 @@ def update_password(p_id: int, domain: str, username: str, enc_pass: str, nonce:
     conn.close()
     write_rotation_file()
 
+def set_dont_care(p_id: int, value: bool) -> bool:
+    """Mark a login as "don't care" (or track it again). Returns False if there is no such login."""
+    conn = _connect()
+    cur = conn.execute('UPDATE passwords SET dont_care = ? WHERE id = ?', (1 if value else 0, p_id))
+    conn.commit()
+    conn.close()
+    write_rotation_file()
+    return cur.rowcount > 0
+
 def delete_password(p_id: int):
     conn = _connect()
     cursor = conn.cursor()
@@ -186,7 +199,7 @@ def delete_password(p_id: int):
 def get_passwords():
     conn = _connect()
     cursor = conn.cursor()
-    cursor.execute('SELECT id, domain, username, encrypted_password, nonce, created_at, updated_at, ttl_days, strength_score, note_id, history, category FROM passwords')
+    cursor.execute('SELECT id, domain, username, encrypted_password, nonce, created_at, updated_at, ttl_days, strength_score, note_id, history, category, dont_care FROM passwords')
     rows = cursor.fetchall()
     conn.close()
     
@@ -204,7 +217,8 @@ def get_passwords():
             "strength_score": r[8],
             "note_id": r[9] if len(r) > 9 else None,
             "history": r[10] if len(r) > 10 and r[10] else '[]',
-            "category": r[11] if len(r) > 11 else None
+            "category": r[11] if len(r) > 11 else None,
+            "dont_care": bool(r[12]) if len(r) > 12 else False
         })
     return results
 

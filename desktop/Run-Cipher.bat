@@ -1,7 +1,7 @@
 @echo off
-title Valtr Desktop App
+title Cipher Desktop App
 echo ========================================
-echo       Starting Valtr Desktop App
+echo       Starting Cipher Desktop App
 echo ========================================
 echo.
 

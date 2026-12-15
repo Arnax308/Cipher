@@ -1,4 +1,4 @@
-/* ── Valtr main window ── */
+/* ── Cipher main window ── */
 body { overflow: hidden; }
 .screen { position: fixed; inset: 0; }
 .center-screen { display: grid; place-items: center; }
@@ -221,6 +221,8 @@ body { overflow: hidden; }
 }
 .entry:hover { background: var(--surface); }
 .entry.selected { background: var(--surface-2); box-shadow: inset 0 0 0 1px var(--border-strong); }
+.entry.dont-care .entry-title, .entry.dont-care .avatar { opacity: .55; }
+.icon-btn.on { color: var(--accent); background: var(--surface-2); }
 .entry-text { flex: 1; min-width: 0; display: flex; flex-direction: column; }
 .entry-title { font-weight: 600; font-size: 13.5px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .entry-sub { font-size: 12.5px; color: var(--text-2); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }

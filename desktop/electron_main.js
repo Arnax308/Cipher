@@ -7,7 +7,8 @@ const { spawn, execSync } = require('child_process');
 const PORT = 5000;
 const DEFAULT_HOTKEY = 'ctrl+shift+l';
 const STARTUP_REG_KEY = 'HKCU\\Software\\Microsoft\\Windows\\CurrentVersion\\Run';
-const STARTUP_REG_NAME = 'Valtr';
+const STARTUP_REG_NAME = 'Cipher';
+const LEGACY_STARTUP_REG_NAME = 'Valtr'; // the app's name before it became Cipher
 const POPUP_WIDTH = 440;
 const POPUP_HEIGHT = 520;
 
@@ -91,7 +92,7 @@ async function startBackendServer() {
   });
   pythonProcess.on('error', (err) => {
     console.error('Failed to start Python backend:', err);
-    notify('Valtr backend failed to start', `Could not run ${pythonExe}. Set VALTR_PYTHON to your python.exe.`);
+    notify('Cipher backend failed to start', `Could not run ${pythonExe}. Set VALTR_PYTHON to your python.exe.`);
   });
   pythonProcess.on('exit', (code) => {
     pythonProcess = null;
@@ -101,7 +102,7 @@ async function startBackendServer() {
       backendRestarts += 1;
       setTimeout(startBackendServer, 1500);
     } else {
-      notify('Valtr backend keeps crashing', `See ${logPath} for details.`);
+      notify('Cipher backend keeps crashing', `See ${logPath} for details.`);
     }
   });
 }
@@ -151,7 +152,7 @@ function createMainWindow() {
     height: 820,
     minWidth: 960,
     minHeight: 640,
-    title: 'Valtr',
+    title: 'Cipher',
     backgroundColor: '#0c0d10',
     icon: path.join(__dirname, 'logo.png'),
     webPreferences: secureWebPreferences(),
@@ -168,7 +169,7 @@ function createMainWindow() {
     mainWindow.hide();
     if (!trayHintShown) {
       trayHintShown = true;
-      notify('Valtr is still running', `Press ${prettyHotkey(hotkeyState.hotkey)} for quick access, or use the tray icon.`);
+      notify('Cipher is still running', `Press ${prettyHotkey(hotkeyState.hotkey)} for quick access, or use the tray icon.`);
     }
   });
   mainWindow.webContents.on('render-process-gone', () => {
@@ -369,7 +370,7 @@ function suspendHotkey() {
 
 async function loadSavedPopupConfig() {
   if (!(await waitForBackend())) {
-    notify('Valtr backend is not responding', 'Quick access will work once the backend starts.');
+    notify('Cipher backend is not responding', 'Quick access will work once the backend starts.');
     return;
   }
   try {
@@ -382,7 +383,7 @@ async function loadSavedPopupConfig() {
       if (!state.ok && saved !== DEFAULT_HOTKEY) applyHotkey(DEFAULT_HOTKEY);
     }
     if (!hotkeyState.ok) {
-      notify('Valtr quick-access hotkey unavailable', `${prettyHotkey(hotkeyState.hotkey)} is taken by another app. Pick a different one in Settings.`);
+      notify('Cipher quick-access hotkey unavailable', `${prettyHotkey(hotkeyState.hotkey)} is taken by another app. Pick a different one in Settings.`);
     }
   } catch (e) { /* keep the default */ }
 }
@@ -392,19 +393,19 @@ function refreshTrayMenu() {
   if (!tray) return;
   const label = hotkeyState.ok ? `Quick access (${prettyHotkey(hotkeyState.hotkey)})` : 'Quick access';
   tray.setContextMenu(Menu.buildFromTemplate([
-    { label: 'Open Valtr', click: () => showMainWindow() },
+    { label: 'Open Cipher', click: () => showMainWindow() },
     { label, click: () => onHotkeyPressed() },
     { type: 'separator' },
     { label: 'Lock vault', click: () => lockVaultEverywhere() },
     { type: 'separator' },
-    { label: 'Quit Valtr', click: () => { app.isQuitting = true; app.quit(); } }
+    { label: 'Quit Cipher', click: () => { app.isQuitting = true; app.quit(); } }
   ]));
 }
 
 function createTray() {
   try {
     tray = new Tray(path.join(__dirname, 'logo.png'));
-    tray.setToolTip('Valtr');
+    tray.setToolTip('Cipher');
     tray.on('click', () => showMainWindow());
     refreshTrayMenu();
   } catch (err) {
@@ -421,7 +422,27 @@ async function lockVaultEverywhere() {
 
 // ── STARTUP REGISTRY HELPERS ──
 function getStartupBatPath() {
-  return path.join(__dirname, 'Run-Valtr.bat');
+  return path.join(__dirname, 'Run-Cipher.bat');
+}
+
+function regValueExists(name) {
+  try {
+    execSync(`reg query "${STARTUP_REG_KEY}" /v "${name}"`, { encoding: 'utf8', windowsHide: true, stdio: 'pipe' });
+    return true;
+  } catch (e) {
+    return false;
+  }
+}
+
+// Valtr was renamed to Cipher: carry a "start with Windows" choice over to the new name and launcher
+function migrateLegacyStartup() {
+  if (!regValueExists(LEGACY_STARTUP_REG_NAME)) return;
+  try {
+    execSync(`reg delete "${STARTUP_REG_KEY}" /v "${LEGACY_STARTUP_REG_NAME}" /f`, { encoding: 'utf8', windowsHide: true, stdio: 'pipe' });
+    setStartupEnabled(true);
+  } catch (e) {
+    console.error('Failed to migrate the startup entry:', e);
+  }
 }
 
 function isStartupEnabled() {
@@ -510,6 +531,7 @@ function registerIpc() {
 async function onReady() {
   Menu.setApplicationMenu(null);
   registerIpc();
+  migrateLegacyStartup();
   startBackendServer();
   createMainWindow();
   initPopupWindow();

@@ -1,18 +1,20 @@
-# Valtr 🔐
-*Because I can't remember my passwords*
+# Cipher 🔐
+*Because I can't remember my passwords* (formerly Valtr)
 
-Valtr is a strictly local-first, ML-powered desktop password manager. Built with Electron and a Python backend, it completely ditches the need for clunky browser extensions by relying on a sleek global hotkey overlay and OS-level window injection. 
+Cipher is a strictly local-first, ML-powered desktop password manager. Built with Electron and a Python backend, it completely ditches the need for clunky browser extensions by relying on a sleek global hotkey overlay and OS-level window injection. 
 
 Your vault never touches the cloud. It's just you, AES-256-GCM encryption, and some unreasonably smart heuristics.
 
 ## ✨ Features
 - 🧠 **ML-Driven Security**: A Structural Hidden Markov Model (HMM) with PageRank-style damping learns your password *rhythm* and generates new passwords that feel personal — without regurgitating existing ones. Password strength scoring uses a 100k-entry RockYou-derived breach dictionary and personal info negative matching.
-- ⚡ **Native Hotkey Overlay**: Press `Ctrl+Shift+L` globally from anywhere. A Spotlight-style popup opens, reads the browser's address bar (or the window title) to detect the site, and puts matching logins on top. Arrow keys to pick, Enter to fill. The hotkey is fully customizable.
+- ⚡ **Native Hotkey Overlay**: Press `Ctrl+Shift+L` globally from anywhere. A Spotlight-style popup opens, reads the browser's address bar (or the window title) to detect the site, and puts matching logins on top. A login matches its own site and subdomains (`login.github.com` ~ `github.com`), never a lookalike on another ending (`paypal.xyz`) or someone else's page on a shared host (`alice.github.io`). Arrow keys to pick, Enter to fill. The hotkey is fully customizable.
 - 🥷 **Ghost-Mode Keylogging**: No extension? No problem. The app runs a highly-local ephemeral sliding-window key buffer. If you literally just typed out a new login on some website, hitting the hotkey instantly parses the buffer and pre-fills the "Add Account" menu for you. 
 - 🎯 **Smart Autofill**: Types your credentials straight into whatever app/browser window you were using, as Unicode keystrokes, so symbols like `+ ^ ( ) { }` come through exactly.
 - 🔒 **Zero Trust Local Crypto**: Secured with PBKDF2 (480k iterations) and AES-256-GCM. Your key lives cleanly in memory and dies the second you close the app.
 - 📝 **Secure Notes**: Encrypted notes with tagging, visibility toggle, and association to passwords.
 - 🏥 **Vault Health Dashboard**: At-a-glance audit of reused, weak, and expiring passwords with an overall vault health score.
+- 🌙 **Don't care**: Mark a login you keep only for the record (a site you no longer use). It stops getting rotation warnings and Motion tasks; it's still flagged if it shares a password with a site you do care about.
+- ✅ **Motion tasks**: Cipher writes `desktop/rotation.json` (site names and rotation dates only, never usernames or passwords). Motion turns each password due within 15 days into a "Change your <site> password" task.
 - 🔁 **Password History**: Full encrypted history of previous passwords for every credential.
 - 📂 **Categories**: Organize passwords into categories (Work, Personal, Finance, etc.) with custom category support.
 - ⏰ **Auto-Lock**: Configurable inactivity timer that automatically locks your vault.
@@ -26,13 +28,13 @@ cd Password-Manager-ML
 pip install -r desktop/requirements.txt
 ```
 
-Install the Electron shell, then launch the app (or just double-click `desktop/Run-Valtr.bat`):
+Install the Electron shell, then launch the app (or just double-click `desktop/Run-Cipher.bat`):
 ```bash
 cd desktop
 npm install
 npm start
 ```
-Electron starts the Python backend for you. If your `python.exe` isn't the default install, point Valtr at it with the `VALTR_PYTHON` environment variable. Backend logs go to `desktop/valtr_backend.log`.
+Electron starts the Python backend for you. If your `python.exe` isn't the default install, point Cipher at it with the `VALTR_PYTHON` environment variable (the `VALTR_*` variables and log names keep the old name so existing setups still work). Backend logs go to `desktop/valtr_backend.log`.
 *Pro tip: The first time you launch it, it'll ask you to set up a master password. Don't forget it, because there is literally zero password recovery. If you lose it, your vault is cooked.*
 
 ## 🛠️ Stack

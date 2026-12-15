@@ -17,7 +17,7 @@ from desktop import desktop_agent, force_foreground, url_resolver
 
 PORT = int(os.environ.get("VALTR_PORT", "5000"))
 
-app = FastAPI(title="Valtr API")
+app = FastAPI(title="Cipher API")
 
 # Only the Electron UI may talk to this server. There is deliberately no CORS middleware: without
 # Access-Control-Allow-Origin headers, web pages open in a browser cannot read any response, and
@@ -127,6 +127,10 @@ class PasswordResponse(BaseModel):
     note_id: Optional[int] = None
     history: List[dict] = []
     category: Optional[str] = None
+    dont_care: bool = False
+
+class DontCareRequest(BaseModel):
+    dont_care: bool
 
 class NoteSaveRequest(BaseModel):
     title: str
@@ -533,6 +537,17 @@ def update_password(item_id: int, req: PasswordUpdateRequest, key: bytes = Depen
     notify_update()
     return {"message": "Password updated successfully"}
 
+@app.put("/api/passwords/{item_id}/dont-care")
+def set_dont_care(item_id: int, req: DontCareRequest, key: bytes = Depends(require_auth)):
+    existing = database.get_password_by_id(item_id)
+    if not existing:
+        raise HTTPException(status_code=404, detail="Password not found")
+    database.set_dont_care(item_id, req.dont_care)
+    what = "marked as don't care" if req.dont_care else "tracked for rotation again"
+    database.add_security_log('PASSWORD_UPDATE', f'{existing["domain"]} {what}', 'info')
+    notify_update()
+    return {"message": "Saved", "dont_care": req.dont_care}
+
 @app.delete("/api/passwords/{item_id}")
 def remove_password(item_id: int, key: bytes = Depends(require_auth)):
     existing = database.get_password_by_id(item_id)
@@ -559,12 +574,12 @@ def get_all_passwords(key: bytes = Depends(require_auth)):
         except Exception:
             continue # Skip corrupted/invalid
             
-        created_at = datetime.datetime.fromisoformat(r["created_at"])
+        # The rotation clock is updated_at (only a new password restarts it), not created_at
+        changed_at = datetime.datetime.fromisoformat(r["updated_at"] or r["created_at"])
         ttl_days = r["ttl_days"] or 90
-        
-        # Calculate if decayed
-        age_days = (now - created_at).days
-        is_decayed = age_days > ttl_days
+
+        age_days = (now - changed_at).days
+        is_decayed = age_days > ttl_days and not r.get("dont_care")
             
         history_plain = []
         if r.get("history") and r["history"] != "[]":
@@ -596,7 +611,8 @@ def get_all_passwords(key: bytes = Depends(require_auth)):
             is_decayed=is_decayed,
             note_id=r.get("note_id"),
             history=history_plain,
-            category=r.get("category")
+            category=r.get("category"),
+            dont_care=bool(r.get("dont_care"))
         ))
     return results
 

@@ -1,4 +1,4 @@
-// ── Valtr main window ──
+// ── Cipher main window ──
 const state = {
   status: null,
   view: 'vault',
@@ -82,7 +82,7 @@ async function showLock(reason = '') {
   const setup = state.status && !state.status.is_setup;
   $$('.setup-only').forEach(el => el.classList.toggle('hidden', !setup));
   $$('.unlock-only').forEach(el => el.classList.toggle('hidden', setup));
-  $('#lock-title').textContent = setup ? 'Create your vault' : 'Unlock Valtr';
+  $('#lock-title').textContent = setup ? 'Create your vault' : 'Unlock Cipher';
   $('#lock-sub').textContent = setup
     ? 'Choose a strong master password. It encrypts everything and never leaves this device.'
     : (reason || 'Enter your master password to open your vault.');
@@ -189,6 +189,10 @@ async function loadPasswords() {
     return;
   }
   computeFlags();
+  updateNavCounts();
+}
+
+function updateNavCounts() {
   $('#nav-count-vault').textContent = state.passwords.length || '';
   const issues = [...state.flags.values()].filter(f => f.weak || f.reused || f.expired).length;
   $('#nav-count-health').textContent = issues || '';
@@ -220,12 +224,16 @@ function computeFlags() {
   state.flags = new Map(state.passwords.map(p => {
     const ttl = p.ttl_days || 365;
     const remaining = ttl - daysSince(p.updated_at || p.created_at);
+    // "Don't care": kept for the record, never rotated. Reuse still counts: a leak of this site
+    // would expose every other site that shares the password.
+    const dontCare = !!p.dont_care;
     return [p.id, {
-      weak: (p.strength_score ?? 1) < 0.5,
+      dontCare,
+      weak: !dontCare && (p.strength_score ?? 1) < 0.5,
       reused: counts.get(p.password) > 1,
       reuseCount: counts.get(p.password),
-      expired: remaining <= 0,
-      expiring: remaining > 0 && remaining <= 30,
+      expired: !dontCare && remaining <= 0,
+      expiring: !dontCare && remaining > 0 && remaining <= 30,
       remaining,
       ttl
     }];
@@ -282,7 +290,8 @@ const VAULT_FILTERS = [
   ['all', 'All', () => true],
   ['weak', 'Weak', f => f.weak],
   ['reused', 'Reused', f => f.reused],
-  ['expiring', 'Expiring', f => f.expired || f.expiring]
+  ['expiring', 'Expiring', f => f.expired || f.expiring],
+  ['dontcare', "Don't care", f => f.dontCare]
 ];
 
 function filteredPasswords() {
@@ -338,7 +347,7 @@ function renderVault() {
     const f = state.flags.get(p.id) || {};
     const dot = f.weak || f.expired ? '<span class="flag-dot bad"></span>' : (f.reused || f.expiring ? '<span class="flag-dot warn"></span>' : '');
     html += `
-      <button class="entry ${p.id === state.selectedId ? 'selected' : ''}" data-action="select-entry" data-id="${p.id}">
+      <button class="entry ${p.id === state.selectedId ? 'selected' : ''} ${f.dontCare ? 'dont-care' : ''}" data-action="select-entry" data-id="${p.id}" ${f.dontCare ? `title="Don't care: not checked for rotation"` : ''}>
         ${avatar(p.domain)}
         <span class="entry-text">
           <span class="entry-title">${esc(p.domain)}</span>
@@ -407,6 +416,7 @@ function renderDetail() {
   const siblings = sameSitePasswordSiblings(p);
 
   const badges = [];
+  if (f.dontCare) badges.push(`<span class="badge">${icon('moon')}Don't care</span>`);
   if (p.category) badges.push(`<span class="badge">${icon('tag')}${esc(p.category)}</span>`);
   if (f.weak) badges.push(`<span class="badge bad">${icon('alert')}Weak</span>`);
   if (f.reused) badges.push(`<span class="badge warn">${icon('copy')}Reused ×${f.reuseCount}</span>`);
@@ -429,6 +439,7 @@ function renderDetail() {
         </div>
         <div class="actions">
           ${isSite ? `<button class="icon-btn" data-action="open-site" data-host="${esc(host_)}" title="Open ${esc(host_)}">${icon('external')}</button>` : ''}
+          <button class="icon-btn ${f.dontCare ? 'on' : ''}" data-action="toggle-dont-care" data-id="${p.id}" title="${f.dontCare ? 'Track this login for rotation again' : "Don't care: stop rotation reminders for this login"}" aria-pressed="${f.dontCare}">${icon('moon')}</button>
           <button class="btn btn-sm" data-action="edit-entry" data-id="${p.id}">${icon('pencil')}Edit</button>
           <button class="icon-btn danger" data-action="delete-entry" data-id="${p.id}" title="Delete">${icon('trash')}</button>
         </div>
@@ -465,7 +476,7 @@ function renderDetail() {
 
       <div class="detail-section">
         <div class="meta-grid">
-          <div class="meta"><span>Rotation</span><strong class="${f.expired ? 'tone-bad' : f.expiring ? 'tone-warn' : ''}">${f.expired ? `Overdue by ${humanDays(-f.remaining)}` : `Due in ${humanDays(f.remaining)}`}</strong></div>
+          <div class="meta"><span>Rotation</span><strong class="${f.expired ? 'tone-bad' : f.expiring ? 'tone-warn' : ''}">${f.dontCare ? `<span class="dim">Not tracked</span>` : f.expired ? `Overdue by ${humanDays(-f.remaining)}` : `Due in ${humanDays(f.remaining)}`}</strong></div>
           <div class="meta"><span>Last changed</span><strong>${esc(relativeTime(p.updated_at))}</strong></div>
           <div class="meta"><span>Created</span><strong>${esc(new Date(p.created_at).toLocaleDateString())}</strong></div>
         </div>
@@ -510,6 +521,23 @@ function humanDays(days) {
 function meterHtml(score, tone) {
   const on = score <= 0 ? 0 : score < 0.35 ? 1 : score < 0.6 ? 2 : score < 0.8 ? 3 : 4;
   return `<div class="meter" data-tone="${tone}">${[0, 1, 2, 3].map(i => `<i class="${i < on ? 'on' : ''}"></i>`).join('')}</div>`;
+}
+
+async function toggleDontCare(id) {
+  const p = state.passwords.find(x => x.id === id);
+  if (!p) return;
+  const value = !p.dont_care;
+  try {
+    await api(`/api/passwords/${id}/dont-care`, { method: 'PUT', body: { dont_care: value } });
+  } catch (e) {
+    toast(e.message, 'error');
+    return;
+  }
+  p.dont_care = value;
+  computeFlags();
+  renderVault();
+  updateNavCounts();
+  toast(value ? `${siteLabel(p.domain)}: no more rotation reminders` : `${siteLabel(p.domain)} is tracked for rotation again`);
 }
 
 async function deleteEntry(id) {
@@ -891,14 +919,16 @@ function renderHealth() {
   }
   const reusedCount = [...reuseGroups.values()].reduce((a, g) => a + g.length, 0);
 
-  // Per-entry health: strength, discounted for reuse and overdue rotation
-  const score = pws.length ? Math.round(pws.reduce((acc, p) => {
+  // Per-entry health over the logins you care about: strength, discounted for reuse and overdue rotation
+  const cared = pws.filter(p => !state.flags.get(p.id)?.dontCare);
+  const dontCareCount = pws.length - cared.length;
+  const score = cared.length ? Math.round(cared.reduce((acc, p) => {
     const f = state.flags.get(p.id) || {};
     let s = p.strength_score ?? 0.5;
     if (f.reused) s *= 0.6;
     if (f.expired) s *= 0.8;
     return acc + s;
-  }, 0) / pws.length * 100) : 100;
+  }, 0) / cared.length * 100) : 100;
   const tone = score >= 75 ? 'good' : score >= 50 ? 'warn' : 'bad';
   const grade = !pws.length ? 'No data' : score >= 85 ? 'Excellent' : score >= 70 ? 'Good' : score >= 50 ? 'Fair' : 'At risk';
 
@@ -912,8 +942,9 @@ function renderHealth() {
   const issues = pws.filter(p => { const f = state.flags.get(p.id) || {}; return f.weak || f.reused || f.expired; }).length;
   $('#health-headline').textContent = !pws.length ? 'Nothing to check yet' : issues ? `${issues} login${issues === 1 ? ' needs' : 's need'} attention` : 'Your vault is in great shape';
   $('#health-text').textContent = !pws.length
-    ? 'Add some logins and Valtr will audit them for weak, reused and stale passwords.'
-    : `Checked ${pws.length} login${pws.length === 1 ? '' : 's'} for weak, reused and overdue passwords. Rotation dates come from each password's ML strength score — stronger passwords can live longer.`;
+    ? 'Add some logins and Cipher will audit them for weak, reused and stale passwords.'
+    : `Checked ${pws.length} login${pws.length === 1 ? '' : 's'} for weak, reused and overdue passwords. Rotation dates come from each password's ML strength score — stronger passwords can live longer.`
+      + (dontCareCount ? ` ${dontCareCount} marked "don't care" ${dontCareCount === 1 ? 'is' : 'are'} only checked for reuse.` : '');
   const setTile = (id, n) => { const el = $(id); el.textContent = n; el.classList.toggle('zero', !n); };
   setTile('#h-weak', weak.length);
   setTile('#h-reused', reusedCount);
@@ -1128,7 +1159,7 @@ function openChangeMaster() {
   const modal = openModal({
     title: 'Change master password',
     body: `
-      <p>Every password and note is re-encrypted with the new key. Keep Valtr open until it finishes.</p>
+      <p>Every password and note is re-encrypted with the new key. Keep Cipher open until it finishes.</p>
       <div class="field"><label for="cm-old">Current master password</label><input class="input" id="cm-old" type="password" autocomplete="current-password"></div>
       <div class="field"><label for="cm-new">New master password</label><input class="input" id="cm-new" type="password" autocomplete="new-password"></div>
       <div class="field"><label for="cm-confirm">Confirm new password</label><input class="input" id="cm-confirm" type="password" autocomplete="new-password"></div>
@@ -1202,7 +1233,7 @@ function exportVault() {
       const url = URL.createObjectURL(new Blob([data.csv_content], { type: 'text/csv' }));
       const a = document.createElement('a');
       a.href = url;
-      a.download = `valtr-export-${new Date().toISOString().slice(0, 10)}.csv`;
+      a.download = `cipher-export-${new Date().toISOString().slice(0, 10)}.csv`;
       a.click();
       setTimeout(() => URL.revokeObjectURL(url), 5000);
       toast('Export ready');
@@ -1353,6 +1384,7 @@ const actions = {
   'new-entry': () => openEntryEditor(),
   'edit-entry': (el) => openEntryEditor(Number(el.dataset.id), { focus: el.dataset.focus }),
   'delete-entry': (el) => deleteEntry(Number(el.dataset.id)),
+  'toggle-dont-care': (el) => toggleDontCare(Number(el.dataset.id)),
   'select-entry': (el) => selectEntry(Number(el.dataset.id)),
   'goto-entry': (el) => { state.vaultFilter = 'all'; state.vaultTag = ''; state.selectedId = Number(el.dataset.id); switchView('vault'); setTimeout(() => $(`#vault-list .entry[data-id="${el.dataset.id}"]`)?.scrollIntoView({ block: 'center' }), 30); },
   'merge-entries': (el) => mergeEntries(Number(el.dataset.id)),
@@ -1493,7 +1525,7 @@ function bindStatic() {
     const enabled = await bridge.invoke('set-startup-setting', e.target.checked).catch(() => null);
     if (enabled === null) { toast('Only available in the desktop app', 'warn'); e.target.checked = false; return; }
     e.target.checked = !!enabled;
-    toast(enabled ? 'Valtr will start with Windows' : 'Valtr won\'t start with Windows');
+    toast(enabled ? 'Cipher will start with Windows' : 'Cipher won\'t start with Windows');
   });
   $$('#theme-seg button').forEach(b => b.addEventListener('click', () => {
     writePref('valtr.theme', b.dataset.theme);
