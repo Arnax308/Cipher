@@ -1,0 +1,593 @@
+{
+  "schemaVersion": 2,
+  "generatedAt": "2026-12-15T11:05:55.767Z",
+  "title": "Design System: Cipher",
+  "extensions": {
+    "colorMeta": {
+      "midnight-enamel": {
+        "role": "neutral",
+        "displayName": "Midnight Enamel",
+        "canonical": "#0b1638",
+        "day": "#eef1f8",
+        "tonalRamp": [
+          "#070e24",
+          "#0b1638",
+          "#142555",
+          "#22387a",
+          "#3d5296",
+          "#7484b8",
+          "#b3bbd8",
+          "#eef1f8"
+        ]
+      },
+      "enamel-deep": {
+        "role": "neutral",
+        "displayName": "Enamel Deep",
+        "canonical": "#0a1431",
+        "day": "#e6eaf4"
+      },
+      "tile": {
+        "role": "neutral",
+        "displayName": "Tile",
+        "canonical": "#0f1d47",
+        "day": "#ffffff"
+      },
+      "tile-raised": {
+        "role": "neutral",
+        "displayName": "Tile Raised",
+        "canonical": "#142555",
+        "day": "#f2f4fa"
+      },
+      "tile-high": {
+        "role": "neutral",
+        "displayName": "Tile High",
+        "canonical": "#1b2f68",
+        "day": "#e3e8f3"
+      },
+      "porcelain-ink": {
+        "role": "neutral",
+        "displayName": "Porcelain Ink",
+        "canonical": "#f4f1e8",
+        "day": "#0e1a3f"
+      },
+      "ink-secondary": {
+        "role": "neutral",
+        "displayName": "Ink Secondary",
+        "canonical": "#b3bbd8",
+        "day": "#435077"
+      },
+      "ink-tertiary": {
+        "role": "neutral",
+        "displayName": "Ink Tertiary",
+        "canonical": "#929dc0",
+        "day": "#626e93"
+      },
+      "cobalt": {
+        "role": "primary",
+        "displayName": "Cobalt",
+        "canonical": "#3d7bff",
+        "note": "Default accent; user may swap to emerald #1fb874, sky #1fb3e0, amber #f5a524, rose #ff5fa2. Stored under key \"indigo\".",
+        "tonalRamp": [
+          "#0a1f52",
+          "#123383",
+          "#1c4bbd",
+          "#2f63e0",
+          "#3d7bff",
+          "#6d9bff",
+          "#a8c3ff",
+          "#e3ecff"
+        ]
+      },
+      "cobalt-fill": {
+        "role": "primary",
+        "displayName": "Cobalt Fill",
+        "canonical": "#2f63e0"
+      },
+      "cobalt-strong": {
+        "role": "primary",
+        "displayName": "Cobalt Strong",
+        "canonical": "#2856c8"
+      },
+      "signal-green": {
+        "role": "status-healthy",
+        "displayName": "Signal Green",
+        "canonical": "#22c56f",
+        "day": "#0f9a52",
+        "tonalRamp": [
+          "#04301a",
+          "#08502b",
+          "#0f7a41",
+          "#0f9a52",
+          "#22c56f",
+          "#5ad894",
+          "#9ee9bf",
+          "#e2f8ec"
+        ]
+      },
+      "signal-amber": {
+        "role": "status-due-soon",
+        "displayName": "Signal Amber",
+        "canonical": "#f5a524",
+        "day": "#985a00",
+        "tonalRamp": [
+          "#3a2302",
+          "#603a03",
+          "#985a00",
+          "#c97f08",
+          "#f5a524",
+          "#f8bf62",
+          "#fbd89f",
+          "#fef3e0"
+        ]
+      },
+      "signal-red": {
+        "role": "status-overdue",
+        "displayName": "Signal Red",
+        "canonical": "#ff6b73",
+        "day": "#d4202c",
+        "tonalRamp": [
+          "#40080c",
+          "#6b0e15",
+          "#a8161f",
+          "#d92631",
+          "#ff6b73",
+          "#ff959b",
+          "#ffc2c5",
+          "#ffecee"
+        ]
+      },
+      "signal-red-fill": {
+        "role": "status-overdue",
+        "displayName": "Signal Red Fill",
+        "canonical": "#d92631",
+        "day": "#d4202c"
+      },
+      "no-line-grey": {
+        "role": "line",
+        "displayName": "No Line Grey",
+        "canonical": "#8590b4",
+        "day": "#8a94b3"
+      },
+      "line-violet": {
+        "role": "line",
+        "displayName": "Violet Line",
+        "canonical": "#9d6bff"
+      },
+      "line-teal": {
+        "role": "line",
+        "displayName": "Teal Line",
+        "canonical": "#12b5a5"
+      },
+      "line-magenta": {
+        "role": "line",
+        "displayName": "Magenta Line",
+        "canonical": "#e2489b"
+      },
+      "line-sky": {
+        "role": "line",
+        "displayName": "Sky Line",
+        "canonical": "#2fb2ec"
+      },
+      "line-ochre": {
+        "role": "line",
+        "displayName": "Ochre Line",
+        "canonical": "#c98a4b"
+      },
+      "line-periwinkle": {
+        "role": "line",
+        "displayName": "Periwinkle Line",
+        "canonical": "#6f7cff"
+      },
+      "line-jade": {
+        "role": "line",
+        "displayName": "Jade Line",
+        "canonical": "#3fbf9f"
+      },
+      "porcelain-day": {
+        "role": "neutral",
+        "displayName": "Porcelain Day",
+        "canonical": "#eef1f8"
+      },
+      "day-tile": {
+        "role": "neutral",
+        "displayName": "Day Tile",
+        "canonical": "#ffffff"
+      },
+      "day-ink": {
+        "role": "neutral",
+        "displayName": "Day Ink",
+        "canonical": "#0e1a3f",
+        "note": "Also the left rail ground in the day theme."
+      },
+      "day-signal-green": {
+        "role": "status-healthy",
+        "displayName": "Day Signal Green",
+        "canonical": "#0f9a52"
+      },
+      "day-signal-amber": {
+        "role": "status-due-soon",
+        "displayName": "Day Signal Amber",
+        "canonical": "#985a00"
+      },
+      "day-signal-red": {
+        "role": "status-overdue",
+        "displayName": "Day Signal Red",
+        "canonical": "#d4202c"
+      }
+    },
+    "typographyMeta": {
+      "hero-figure": {
+        "displayName": "Hero Figure",
+        "purpose": "Journey countdown and health score; tinted by status."
+      },
+      "display": {
+        "displayName": "Display",
+        "purpose": "Page titles in the top bar."
+      },
+      "headline": {
+        "displayName": "Headline",
+        "purpose": "Open login host; 23px for long hosts."
+      },
+      "title": {
+        "displayName": "Title",
+        "purpose": "Card, tile, section and modal headings."
+      },
+      "figure": {
+        "displayName": "Figure",
+        "purpose": "Day figures on register rows and arrivals, unit in 12px tertiary ink."
+      },
+      "label": {
+        "displayName": "Label",
+        "purpose": "Pills, chips, counts, captions, table heads; sentence case, never tracked."
+      },
+      "body": {
+        "displayName": "Body",
+        "purpose": "Everything read: rows, descriptions, fields."
+      },
+      "credential": {
+        "displayName": "Credential",
+        "purpose": "Passwords, generated values, event names."
+      }
+    },
+    "themes": {
+      "night": "default, :root and [data-theme=\"dark\"]",
+      "day": "[data-theme=\"light\"], same roles",
+      "system": "follows Windows",
+      "prefsKey": "valtr.theme"
+    },
+    "accents": {
+      "prefsKey": "valtr.accent",
+      "default": "indigo",
+      "options": {
+        "indigo": {
+          "label": "Cobalt",
+          "accent": "#3d7bff",
+          "fill": "#2f63e0",
+          "strong": "#2856c8",
+          "onAccent": "#ffffff"
+        },
+        "emerald": {
+          "label": "Emerald",
+          "accent": "#1fb874",
+          "fill": "#1fb874",
+          "strong": "#19a466",
+          "onAccent": "#03200f"
+        },
+        "sky": {
+          "label": "Sky",
+          "accent": "#1fb3e0",
+          "fill": "#1fb3e0",
+          "strong": "#1aa0ca",
+          "onAccent": "#04202c"
+        },
+        "amber": {
+          "label": "Amber",
+          "accent": "#f5a524",
+          "fill": "#f5a524",
+          "strong": "#e4940f",
+          "onAccent": "#1a1204"
+        },
+        "rose": {
+          "label": "Rose",
+          "accent": "#ff5fa2",
+          "fill": "#ff5fa2",
+          "strong": "#f04b91",
+          "onAccent": "#2a0716"
+        }
+      },
+      "derived": {
+        "soft": "color-mix(accent 17%, transparent)",
+        "line": "color-mix(accent 55%, transparent)",
+        "ink": "color-mix(accent 62%, text)"
+      }
+    },
+    "lineInks": {
+      "source": "web_ui/common.js LINE_INKS + lineColor()",
+      "inks": [
+        "#3d7bff",
+        "#9d6bff",
+        "#12b5a5",
+        "#e2489b",
+        "#2fb2ec",
+        "#c98a4b",
+        "#6f7cff",
+        "#3fbf9f"
+      ],
+      "noLine": "var(--no-line)",
+      "reserved": [
+        "red",
+        "amber",
+        "green"
+      ]
+    },
+    "serviceMap": {
+      "overdue": {
+        "label": "Overdue",
+        "word": "Suspended",
+        "tone": "bad"
+      },
+      "expiring": {
+        "label": "Due soon",
+        "word": "Delayed",
+        "tone": "warn"
+      },
+      "weak": {
+        "label": "Weak",
+        "word": "Faulty",
+        "tone": "bad"
+      },
+      "reused": {
+        "label": "Reused",
+        "word": "Crowded",
+        "tone": "warn"
+      },
+      "dontcare": {
+        "label": "Don't care",
+        "word": "Out of service",
+        "tone": "out"
+      },
+      "clear": "Good service"
+    },
+    "passwordColoring": {
+      "digit": {
+        "night": "#7fb2ff",
+        "day": "#1f63d6"
+      },
+      "symbol": {
+        "night": "#ffb347",
+        "day": "#b45c00"
+      }
+    },
+    "fonts": {
+      "display": "Hanken Grotesk variable 100-900, web_ui/fonts/hanken-grotesk-latin(-ext).woff2",
+      "body": "Inter variable 100-900, web_ui/fonts/inter-latin(-ext).woff2",
+      "mono": "Cascadia Mono (system)"
+    },
+    "brandMark": "BRAND_SVG in common.js: a cobalt line and an amber line crossing at a porcelain interchange station ringed in #0e1a3f",
+    "shadows": [
+      {
+        "name": "float-large",
+        "value": "0 28px 60px -18px rgba(2,6,20,.75), 0 0 0 1px rgba(236,233,222,.06)",
+        "day": "0 28px 60px -20px rgba(14,26,63,.3), 0 0 0 1px rgba(14,26,63,.06)",
+        "purpose": "Lock card and modals."
+      },
+      {
+        "name": "float-medium",
+        "value": "0 12px 28px -12px rgba(2,6,20,.7)",
+        "day": "0 12px 28px -14px rgba(14,26,63,.28)",
+        "purpose": "Toasts, hovered note card."
+      },
+      {
+        "name": "action-lift",
+        "value": "0 6px 14px -8px rgba(2,6,20,.55)",
+        "purpose": "Primary button only."
+      },
+      {
+        "name": "train",
+        "value": "0 4px 10px -3px rgba(2,6,20,.55)",
+        "purpose": "Train on the journey map."
+      },
+      {
+        "name": "focus-halo",
+        "value": "0 0 0 3px var(--accent-soft)",
+        "purpose": "Focused inputs and search."
+      },
+      {
+        "name": "wash",
+        "value": "radial-gradient(1100px 420px at 55% -180px, rgba(61,123,255,.22), transparent 70%)",
+        "day": "same at .12",
+        "purpose": "Cobalt glow at the top of the ground."
+      }
+    ],
+    "motion": [
+      {
+        "name": "ease",
+        "value": "cubic-bezier(.16, 1, .3, 1)",
+        "purpose": "All authored easing."
+      },
+      {
+        "name": "train-arrive",
+        "value": "arrive .9s var(--ease) both; translateX(-26px) + fade in",
+        "purpose": "The one authored motion moment."
+      },
+      {
+        "name": "rise",
+        "value": ".3s to .5s var(--ease); translateY(12px) + fade",
+        "purpose": "Lock card and modal entry."
+      },
+      {
+        "name": "fade",
+        "value": ".15s to .2s ease",
+        "purpose": "View, detail and scrim changes."
+      },
+      {
+        "name": "press",
+        "value": "transform .12s var(--ease); translateY(1px) scale(.99)",
+        "purpose": "Button press."
+      },
+      {
+        "name": "reduced-motion",
+        "value": "animation and transition durations .01ms",
+        "purpose": "Global prefers-reduced-motion override."
+      }
+    ],
+    "breakpoints": [
+      {
+        "name": "rail-hidden",
+        "value": "1320px",
+        "purpose": "Right rail tiles hide below."
+      },
+      {
+        "name": "subtitle-hidden",
+        "value": "1180px",
+        "purpose": "Top bar subtitle hides below."
+      },
+      {
+        "name": "sidebar-collapsed",
+        "value": "1100px",
+        "purpose": "Left rail collapses to 68px icons."
+      }
+    ],
+    "compatibility": "Internal ids keep the former name: prefs keys valtr.theme / valtr.accent; accent key \"indigo\" draws as Cobalt."
+  },
+  "components": [
+    {
+      "name": "Primary Button",
+      "kind": "button",
+      "refersTo": "button-primary",
+      "description": "The one accent action per view (New login, Change password on overdue, Unlock).",
+      "html": "<button class=\"ds-btn ds-btn-primary\"><svg width=\"16\" height=\"16\" viewBox=\"0 0 24 24\" fill=\"none\" stroke=\"currentColor\" stroke-width=\"1.9\" stroke-linecap=\"round\"><path d=\"M12 5v14M5 12h14\"/></svg>New login</button>",
+      "css": ":host{--bg:#0b1638;--bg-elev:#0a1431;--surface:#0f1d47;--surface-2:#142555;--surface-3:#1b2f68;--border:rgba(236,233,222,.085);--border-strong:rgba(236,233,222,.16);--text:#f4f1e8;--text-2:#b3bbd8;--text-3:#929dc0;--good:#22c56f;--warn:#f5a524;--bad:#ff6b73;--bad-fill:#d92631;--warn-soft:rgba(245,165,36,.16);--bad-soft:rgba(255,75,85,.15);--bad-row:rgba(232,50,60,.13);--station:#f4f1e8;--accent:#3d7bff;--accent-fill:#2f63e0;--accent-strong:#2856c8;--on-accent:#fff;--accent-soft:rgba(61,123,255,.17);--accent-line:rgba(61,123,255,.55);--fd:\"Hanken Grotesk\",\"Inter\",\"Segoe UI\",sans-serif;--fb:\"Inter\",\"Segoe UI\",system-ui,sans-serif;font-family:var(--fb);color:var(--text)} .ds-btn{display:inline-flex;align-items:center;gap:7px;height:36px;padding:0 15px;border-radius:11px;border:1px solid var(--border-strong);background:var(--surface);color:var(--text);font-family:var(--fd);font-weight:700;font-size:13.5px;cursor:pointer;transition:background .15s,transform .12s cubic-bezier(.16,1,.3,1)}.ds-btn:hover{background:var(--surface-2)}.ds-btn:active{transform:translateY(1px) scale(.99)}.ds-btn:focus-visible{outline:2px solid var(--accent);outline-offset:2px}.ds-btn-primary{background:var(--accent-fill);border-color:transparent;color:var(--on-accent);box-shadow:0 6px 14px -8px rgba(2,6,20,.55)}.ds-btn-primary:hover{background:var(--accent-strong)}"
+    },
+    {
+      "name": "Secondary Button",
+      "kind": "button",
+      "refersTo": "button-secondary",
+      "description": "Default tile button for non-primary actions.",
+      "html": "<button class=\"ds-btn\">Edit</button>",
+      "css": ":host{--bg:#0b1638;--bg-elev:#0a1431;--surface:#0f1d47;--surface-2:#142555;--surface-3:#1b2f68;--border:rgba(236,233,222,.085);--border-strong:rgba(236,233,222,.16);--text:#f4f1e8;--text-2:#b3bbd8;--text-3:#929dc0;--good:#22c56f;--warn:#f5a524;--bad:#ff6b73;--bad-fill:#d92631;--warn-soft:rgba(245,165,36,.16);--bad-soft:rgba(255,75,85,.15);--bad-row:rgba(232,50,60,.13);--station:#f4f1e8;--accent:#3d7bff;--accent-fill:#2f63e0;--accent-strong:#2856c8;--on-accent:#fff;--accent-soft:rgba(61,123,255,.17);--accent-line:rgba(61,123,255,.55);--fd:\"Hanken Grotesk\",\"Inter\",\"Segoe UI\",sans-serif;--fb:\"Inter\",\"Segoe UI\",system-ui,sans-serif;font-family:var(--fb);color:var(--text)} .ds-btn{display:inline-flex;align-items:center;gap:7px;height:36px;padding:0 15px;border-radius:11px;border:1px solid var(--border-strong);background:var(--surface);color:var(--text);font-family:var(--fd);font-weight:700;font-size:13.5px;cursor:pointer;transition:background .15s,transform .12s cubic-bezier(.16,1,.3,1)}.ds-btn:hover{background:var(--surface-2)}.ds-btn:active{transform:translateY(1px) scale(.99)}.ds-btn:focus-visible{outline:2px solid var(--accent);outline-offset:2px}"
+    },
+    {
+      "name": "Danger Button",
+      "kind": "button",
+      "refersTo": "button-secondary",
+      "description": "Destructive action: red soft fill, solid red on hover.",
+      "html": "<button class=\"ds-btn ds-btn-danger\">Delete login</button>",
+      "css": ":host{--bg:#0b1638;--bg-elev:#0a1431;--surface:#0f1d47;--surface-2:#142555;--surface-3:#1b2f68;--border:rgba(236,233,222,.085);--border-strong:rgba(236,233,222,.16);--text:#f4f1e8;--text-2:#b3bbd8;--text-3:#929dc0;--good:#22c56f;--warn:#f5a524;--bad:#ff6b73;--bad-fill:#d92631;--warn-soft:rgba(245,165,36,.16);--bad-soft:rgba(255,75,85,.15);--bad-row:rgba(232,50,60,.13);--station:#f4f1e8;--accent:#3d7bff;--accent-fill:#2f63e0;--accent-strong:#2856c8;--on-accent:#fff;--accent-soft:rgba(61,123,255,.17);--accent-line:rgba(61,123,255,.55);--fd:\"Hanken Grotesk\",\"Inter\",\"Segoe UI\",sans-serif;--fb:\"Inter\",\"Segoe UI\",system-ui,sans-serif;font-family:var(--fb);color:var(--text)} .ds-btn{display:inline-flex;align-items:center;gap:7px;height:36px;padding:0 15px;border-radius:11px;border:1px solid var(--border-strong);background:var(--surface);color:var(--text);font-family:var(--fd);font-weight:700;font-size:13.5px;cursor:pointer;transition:background .15s,transform .12s cubic-bezier(.16,1,.3,1)}.ds-btn:hover{background:var(--surface-2)}.ds-btn:active{transform:translateY(1px) scale(.99)}.ds-btn:focus-visible{outline:2px solid var(--accent);outline-offset:2px}.ds-btn-danger{background:var(--bad-soft);border-color:transparent;color:var(--bad)}.ds-btn-danger:hover{background:var(--bad-fill);color:#fff}"
+    },
+    {
+      "name": "Filter Chips",
+      "kind": "chip",
+      "refersTo": "chip",
+      "description": "Register filters with chunky counts; active flips to porcelain.",
+      "html": "<div class=\"ds-row\"><button class=\"ds-chip ds-on\">All <span>10</span></button><button class=\"ds-chip\">Weak <span>1</span></button><button class=\"ds-chip\">Due soon <span>2</span></button></div>",
+      "css": ":host{--bg:#0b1638;--bg-elev:#0a1431;--surface:#0f1d47;--surface-2:#142555;--surface-3:#1b2f68;--border:rgba(236,233,222,.085);--border-strong:rgba(236,233,222,.16);--text:#f4f1e8;--text-2:#b3bbd8;--text-3:#929dc0;--good:#22c56f;--warn:#f5a524;--bad:#ff6b73;--bad-fill:#d92631;--warn-soft:rgba(245,165,36,.16);--bad-soft:rgba(255,75,85,.15);--bad-row:rgba(232,50,60,.13);--station:#f4f1e8;--accent:#3d7bff;--accent-fill:#2f63e0;--accent-strong:#2856c8;--on-accent:#fff;--accent-soft:rgba(61,123,255,.17);--accent-line:rgba(61,123,255,.55);--fd:\"Hanken Grotesk\",\"Inter\",\"Segoe UI\",sans-serif;--fb:\"Inter\",\"Segoe UI\",system-ui,sans-serif;font-family:var(--fb);color:var(--text)} .ds-row{display:flex;gap:6px}.ds-chip{display:inline-flex;align-items:center;gap:7px;height:30px;padding:0 12px;border-radius:999px;border:1px solid var(--border-strong);background:transparent;color:var(--text-2);font-family:var(--fd);font-size:13px;font-weight:700;cursor:pointer}.ds-chip span{font-size:12px;font-weight:800;color:var(--text-3)}.ds-chip:hover{color:var(--text);background:var(--surface)}.ds-chip:focus-visible{outline:2px solid var(--accent);outline-offset:2px}.ds-chip.ds-on{background:var(--text);color:var(--bg);border-color:transparent}.ds-chip.ds-on span{color:inherit;opacity:.65}"
+    },
+    {
+      "name": "Service Pills",
+      "kind": "chip",
+      "refersTo": "service-pill-suspended",
+      "description": "Status as service words: Suspended/Faulty red, Delayed/Crowded amber, Out of service, Good service.",
+      "html": "<div class=\"ds-row\"><span class=\"ds-pill ds-bad\">Suspended<b>2</b></span><span class=\"ds-pill ds-warn\">Delayed<b>2</b></span><span class=\"ds-pill ds-out\">Out of service<b>1</b></span><span class=\"ds-pill ds-zero\">Good service</span></div>",
+      "css": ":host{--bg:#0b1638;--bg-elev:#0a1431;--surface:#0f1d47;--surface-2:#142555;--surface-3:#1b2f68;--border:rgba(236,233,222,.085);--border-strong:rgba(236,233,222,.16);--text:#f4f1e8;--text-2:#b3bbd8;--text-3:#929dc0;--good:#22c56f;--warn:#f5a524;--bad:#ff6b73;--bad-fill:#d92631;--warn-soft:rgba(245,165,36,.16);--bad-soft:rgba(255,75,85,.15);--bad-row:rgba(232,50,60,.13);--station:#f4f1e8;--accent:#3d7bff;--accent-fill:#2f63e0;--accent-strong:#2856c8;--on-accent:#fff;--accent-soft:rgba(61,123,255,.17);--accent-line:rgba(61,123,255,.55);--fd:\"Hanken Grotesk\",\"Inter\",\"Segoe UI\",sans-serif;--fb:\"Inter\",\"Segoe UI\",system-ui,sans-serif;font-family:var(--fb);color:var(--text)} .ds-row{display:flex;gap:8px;flex-wrap:wrap}.ds-pill{display:inline-flex;align-items:center;gap:7px;height:26px;padding:0 11px;border-radius:999px;font-family:var(--fd);font-size:12.5px;font-weight:800}.ds-pill b{font-weight:900}.ds-bad{background:var(--bad-fill);color:#fff}.ds-warn{background:var(--warn-soft);color:var(--warn)}.ds-out{background:var(--surface-3);color:var(--text-2)}.ds-zero{color:var(--text-3);box-shadow:inset 0 0 0 1px var(--border-strong)}"
+    },
+    {
+      "name": "Input",
+      "kind": "input",
+      "refersTo": "input",
+      "description": "Enamel well with accent border and halo on focus.",
+      "html": "<input class=\"ds-input\" placeholder=\"Search passwords\">",
+      "css": ":host{--bg:#0b1638;--bg-elev:#0a1431;--surface:#0f1d47;--surface-2:#142555;--surface-3:#1b2f68;--border:rgba(236,233,222,.085);--border-strong:rgba(236,233,222,.16);--text:#f4f1e8;--text-2:#b3bbd8;--text-3:#929dc0;--good:#22c56f;--warn:#f5a524;--bad:#ff6b73;--bad-fill:#d92631;--warn-soft:rgba(245,165,36,.16);--bad-soft:rgba(255,75,85,.15);--bad-row:rgba(232,50,60,.13);--station:#f4f1e8;--accent:#3d7bff;--accent-fill:#2f63e0;--accent-strong:#2856c8;--on-accent:#fff;--accent-soft:rgba(61,123,255,.17);--accent-line:rgba(61,123,255,.55);--fd:\"Hanken Grotesk\",\"Inter\",\"Segoe UI\",sans-serif;--fb:\"Inter\",\"Segoe UI\",system-ui,sans-serif;font-family:var(--fb);color:var(--text)} .ds-input{width:280px;height:40px;padding:0 12px;border-radius:11px;border:1px solid var(--border-strong);background:var(--bg-elev);color:var(--text);font:13.5px var(--fb);outline:none;transition:border-color .15s,box-shadow .15s}.ds-input::placeholder{color:var(--text-3)}.ds-input:hover{border-color:rgba(236,233,222,.24)}.ds-input:focus-visible,.ds-input:focus{border-color:var(--accent);box-shadow:0 0 0 3px var(--accent-soft)}"
+    },
+    {
+      "name": "Line Legend Nav",
+      "kind": "nav",
+      "refersTo": "nav-item-active",
+      "description": "Left rail nav item plus the Tags legend drawn as line dashes.",
+      "html": "<nav class=\"ds-nav\"><button class=\"ds-nav-item ds-on\">Passwords<em>10</em></button><button class=\"ds-nav-item\">Health<em class=\"ds-alert\">4</em></button><div class=\"ds-cap\">Tags</div><button class=\"ds-line\" style=\"--line:#3d7bff\"><i></i>Dev<em>2</em></button><button class=\"ds-line\" style=\"--line:#9d6bff\"><i></i>Gaming<em>2</em></button></nav>",
+      "css": ":host{--bg:#0b1638;--bg-elev:#0a1431;--surface:#0f1d47;--surface-2:#142555;--surface-3:#1b2f68;--border:rgba(236,233,222,.085);--border-strong:rgba(236,233,222,.16);--text:#f4f1e8;--text-2:#b3bbd8;--text-3:#929dc0;--good:#22c56f;--warn:#f5a524;--bad:#ff6b73;--bad-fill:#d92631;--warn-soft:rgba(245,165,36,.16);--bad-soft:rgba(255,75,85,.15);--bad-row:rgba(232,50,60,.13);--station:#f4f1e8;--accent:#3d7bff;--accent-fill:#2f63e0;--accent-strong:#2856c8;--on-accent:#fff;--accent-soft:rgba(61,123,255,.17);--accent-line:rgba(61,123,255,.55);--fd:\"Hanken Grotesk\",\"Inter\",\"Segoe UI\",sans-serif;--fb:\"Inter\",\"Segoe UI\",system-ui,sans-serif;font-family:var(--fb);color:var(--text)} .ds-nav{display:flex;flex-direction:column;gap:3px;width:212px;padding:8px;background:var(--bg)}.ds-nav-item,.ds-line{display:flex;align-items:center;gap:11px;height:38px;padding:0 11px;border:0;border-radius:11px;background:transparent;color:var(--text-2);font:560 14px var(--fb);text-align:left;cursor:pointer}.ds-nav-item:hover,.ds-line:hover{background:var(--surface);color:var(--text)}.ds-nav-item:focus-visible,.ds-line:focus-visible{outline:2px solid var(--accent);outline-offset:2px}.ds-nav-item.ds-on{background:var(--surface-2);color:var(--text);box-shadow:inset 0 0 0 1px var(--border-strong)}.ds-nav-item em,.ds-line em{margin-left:auto;font:800 13px var(--fd);font-style:normal;color:var(--text-3)}.ds-nav-item em.ds-alert{min-width:24px;height:21px;padding:0 7px;border-radius:999px;background:var(--bad-fill);color:#fff;display:grid;place-items:center}.ds-cap{padding:16px 11px 6px;font:800 12px var(--fd);color:var(--text-3)}.ds-line{height:32px;font-size:13.5px;font-weight:400}.ds-line i{width:22px;height:6px;border-radius:6px;background:var(--line)}"
+    },
+    {
+      "name": "Register Rows",
+      "kind": "custom",
+      "refersTo": "register-entry",
+      "description": "Logins on a line: track, station, title, right-aligned day figure; overdue rows as red boxes.",
+      "html": "<div class=\"ds-list\"><div class=\"ds-head\"><span class=\"ds-lp\" style=\"--line:#3d7bff\"><i></i>Dev</span></div><button class=\"ds-entry first\" style=\"--line:#3d7bff\"><span class=\"ds-track\"><i></i></span><span class=\"ds-t\"><b>npmjs.example</b><small>devpkg</small></span><span class=\"ds-fig\">2<small>mo</small></span></button><button class=\"ds-entry last soon\" style=\"--line:#3d7bff\"><span class=\"ds-track\"><i></i></span><span class=\"ds-t\"><b>gitlab.example</b><small>dev@example.test</small></span><span class=\"ds-fig\">9<small>d</small></span></button><button class=\"ds-entry over\" style=\"--line:#9d6bff\"><span class=\"ds-track\"><i></i></span><span class=\"ds-t\"><b>games.example</b><small>player_one</small></span><span class=\"ds-fig\">6<small>d late</small></span></button></div>",
+      "css": ":host{--bg:#0b1638;--bg-elev:#0a1431;--surface:#0f1d47;--surface-2:#142555;--surface-3:#1b2f68;--border:rgba(236,233,222,.085);--border-strong:rgba(236,233,222,.16);--text:#f4f1e8;--text-2:#b3bbd8;--text-3:#929dc0;--good:#22c56f;--warn:#f5a524;--bad:#ff6b73;--bad-fill:#d92631;--warn-soft:rgba(245,165,36,.16);--bad-soft:rgba(255,75,85,.15);--bad-row:rgba(232,50,60,.13);--station:#f4f1e8;--accent:#3d7bff;--accent-fill:#2f63e0;--accent-strong:#2856c8;--on-accent:#fff;--accent-soft:rgba(61,123,255,.17);--accent-line:rgba(61,123,255,.55);--fd:\"Hanken Grotesk\",\"Inter\",\"Segoe UI\",sans-serif;--fb:\"Inter\",\"Segoe UI\",system-ui,sans-serif;font-family:var(--fb);color:var(--text)} .ds-list{width:340px;padding:8px;background:var(--bg)}.ds-head{padding:8px 4px 6px}.ds-lp{display:inline-flex;align-items:center;gap:7px;height:26px;padding:0 12px;border-radius:999px;font:800 13px var(--fd);background:color-mix(in srgb,var(--line) 18%,transparent);color:color-mix(in srgb,var(--line) 58%,var(--text))}.ds-lp i{width:9px;height:9px;border-radius:50%;background:var(--line)}.ds-entry{display:grid;grid-template-columns:30px 1fr auto;align-items:center;gap:10px;width:100%;height:56px;padding:0 12px 0 0;border:0;border-radius:11px;background:transparent;color:var(--text);text-align:left;cursor:pointer}.ds-entry:hover{background:var(--surface)}.ds-entry:focus-visible{outline:2px solid var(--accent);outline-offset:-2px}.ds-entry:active{background:var(--surface-2)}.ds-track{position:relative;align-self:stretch}.ds-track::before{content:\"\";position:absolute;left:13px;top:0;bottom:0;width:5px;background:var(--line)}.first .ds-track::before{top:50%}.last .ds-track::before{bottom:50%}.over .ds-track::before{display:none}.ds-track i{position:absolute;left:6px;top:50%;width:19px;height:19px;margin-top:-9.5px;border-radius:50%;background:var(--station);border:4px solid var(--line)}.ds-t{display:flex;flex-direction:column;min-width:0}.ds-t b{font-weight:600;font-size:14px}.ds-t small{font-size:12.5px;color:var(--text-3)}.ds-fig{font:800 18px var(--fd);font-variant-numeric:tabular-nums}.ds-fig small{font-size:12px;font-weight:700;color:var(--text-3)}.soon .ds-fig{color:var(--warn)}.over{margin-top:8px;background:var(--bad-row);box-shadow:inset 0 0 0 1px rgba(255,107,115,.45)}.over .ds-fig,.over .ds-fig small{color:var(--bad)}"
+    },
+    {
+      "name": "Rotation Journey Map",
+      "kind": "custom",
+      "refersTo": "tile-card",
+      "description": "Signature: Changed, heads-up, Due on the login line, train parked at today; arrival is the one authored motion.",
+      "html": "<section class=\"ds-j\" style=\"--line:#3d7bff\"><div class=\"ds-jt\"><span class=\"ds-big\">9 days</span><span>until it is due</span></div><div class=\"ds-map\"><span class=\"ds-rail\"></span><span class=\"ds-done\" style=\"width:80%\"></span><span class=\"ds-stn\" style=\"left:0\"></span><span class=\"ds-stn ds-x\" style=\"left:62%\"></span><span class=\"ds-train\" style=\"left:80%\"></span><span class=\"ds-stn ds-end\" style=\"left:100%\"></span></div></section>",
+      "css": ":host{--bg:#0b1638;--bg-elev:#0a1431;--surface:#0f1d47;--surface-2:#142555;--surface-3:#1b2f68;--border:rgba(236,233,222,.085);--border-strong:rgba(236,233,222,.16);--text:#f4f1e8;--text-2:#b3bbd8;--text-3:#929dc0;--good:#22c56f;--warn:#f5a524;--bad:#ff6b73;--bad-fill:#d92631;--warn-soft:rgba(245,165,36,.16);--bad-soft:rgba(255,75,85,.15);--bad-row:rgba(232,50,60,.13);--station:#f4f1e8;--accent:#3d7bff;--accent-fill:#2f63e0;--accent-strong:#2856c8;--on-accent:#fff;--accent-soft:rgba(61,123,255,.17);--accent-line:rgba(61,123,255,.55);--fd:\"Hanken Grotesk\",\"Inter\",\"Segoe UI\",sans-serif;--fb:\"Inter\",\"Segoe UI\",system-ui,sans-serif;font-family:var(--fb);color:var(--text)} .ds-j{width:440px;padding:18px 22px 22px;border-radius:20px;background:var(--surface);border:1px solid var(--border)}.ds-jt{display:flex;align-items:baseline;gap:10px;color:var(--text-2);font-size:14px}.ds-big{font:900 40px/1 var(--fd);letter-spacing:-.03em;color:var(--warn)}.ds-map{position:relative;height:40px;margin:16px 12px 0}.ds-rail,.ds-done{position:absolute;left:0;top:20px;height:7px;margin-top:-3.5px;border-radius:7px}.ds-rail{right:0;background:color-mix(in srgb,var(--line) 30%,transparent)}.ds-done{background:var(--line)}.ds-stn{position:absolute;top:20px;width:22px;height:22px;margin:-11px 0 0 -11px;border-radius:50%;background:var(--station);border:5px solid var(--line)}.ds-x{width:26px;height:26px;margin:-13px 0 0 -13px;border:0;box-shadow:0 0 0 5px var(--line),inset 0 0 0 5px var(--bg)}.ds-end{background:var(--bg)}.ds-train{position:absolute;top:20px;width:30px;height:24px;margin:-12px 0 0 -15px;border-radius:8px;background:var(--warn);box-shadow:0 4px 10px -3px rgba(2,6,20,.55);animation:ds-arrive .9s cubic-bezier(.16,1,.3,1) both}.ds-train::after{content:\"\";position:absolute;inset:6px 7px;border-radius:3px;background:rgba(255,255,255,.55)}@keyframes ds-arrive{from{opacity:0;transform:translateX(-26px)}to{opacity:1;transform:none}}@media (prefers-reduced-motion:reduce){.ds-train{animation:none}}"
+    },
+    {
+      "name": "Station Avatar",
+      "kind": "custom",
+      "refersTo": "station-avatar",
+      "description": "Site initial on a porcelain disc ringed in the login line ink.",
+      "html": "<div class=\"ds-row\"><span class=\"ds-av\" style=\"--line:#3d7bff\">G</span><span class=\"ds-av\" style=\"--line:#e2489b\">D</span><span class=\"ds-av\" style=\"--line:#8590b4\">S</span></div>",
+      "css": ":host{--bg:#0b1638;--bg-elev:#0a1431;--surface:#0f1d47;--surface-2:#142555;--surface-3:#1b2f68;--border:rgba(236,233,222,.085);--border-strong:rgba(236,233,222,.16);--text:#f4f1e8;--text-2:#b3bbd8;--text-3:#929dc0;--good:#22c56f;--warn:#f5a524;--bad:#ff6b73;--bad-fill:#d92631;--warn-soft:rgba(245,165,36,.16);--bad-soft:rgba(255,75,85,.15);--bad-row:rgba(232,50,60,.13);--station:#f4f1e8;--accent:#3d7bff;--accent-fill:#2f63e0;--accent-strong:#2856c8;--on-accent:#fff;--accent-soft:rgba(61,123,255,.17);--accent-line:rgba(61,123,255,.55);--fd:\"Hanken Grotesk\",\"Inter\",\"Segoe UI\",sans-serif;--fb:\"Inter\",\"Segoe UI\",system-ui,sans-serif;font-family:var(--fb);color:var(--text)} .ds-row{display:flex;gap:10px}.ds-av{display:inline-grid;place-items:center;width:34px;height:34px;border-radius:50%;background:var(--station);color:var(--bg);border:4px solid var(--line);font:900 13px var(--fd)}"
+    }
+  ],
+  "narrative": {
+    "northStar": "Night Metro",
+    "overview": "Cipher draws a password vault as a transit network after dark. Each tag is a line in its own ink; each login is a station on that line; each password rides from the day it was changed toward the day it is due, and the app's job is to say which ones arrive next. The ground is midnight-blue enamel with porcelain-white ink, and a porcelain day theme keeps every role so the network reads the same at noon. Colour lives in lines, pills, stations and figures, never in large fields: surfaces stay quiet tiles on hairlines so the inks and the three status signals carry all the meaning.\n\nThe vocabulary is literal and consistent. Tags are \"lines\" in the rail legend. The register groups logins under line-coloured heading pills with a vertical track and station discs. Health is a service-status board: Overdue is \"Suspended\", Due soon is \"Delayed\", Weak is \"Faulty\", Reused is \"Crowded\", Don't care is \"Out of service\", and a clean status reads \"Good service\". The open login's signature is the rotation journey map: a line from Changed through the Motion heads-up to Due, with a train parked at today.\n\nType is chunky and confident where it carries figures and names (Hanken Grotesk at 800 to 900) and plain where it is read (Inter). The world refuses the category's grey list with a single blue accent; it also refuses Motion's game-like look, staying calm and trustworthy.",
+    "keyCharacteristics": [
+      "Midnight-blue enamel ground (night) and porcelain ground (day) with identical token roles.",
+      "Tags drawn as metro lines in eight reserved inks; untagged logins ride a grey \"no line\".",
+      "Red, amber and green each mean exactly one thing: overdue or danger, due soon or caution, healthy.",
+      "Hanken Grotesk 800 to 900 for titles, pills, counts and day figures; Inter for everything read.",
+      "Rounded tiles (11 to 20px) on 1px hairlines; pills fully round; stations are porcelain discs ringed in line ink.",
+      "One authored motion moment: the train arriving on the journey map."
+    ],
+    "rules": [
+      {
+        "name": "The One Meaning Rule",
+        "body": "Red is overdue or danger, amber is due soon or caution, green is healthy, and nothing else may wear them; line inks are chosen to stay clear of all three.",
+        "section": "colors"
+      },
+      {
+        "name": "The Night Rail Rule",
+        "body": "The left rail stays midnight (#0e1a3f) in the day theme too, so the line legend always reads as a lit map on a dark board.",
+        "section": "colors"
+      },
+      {
+        "name": "The Colour Lives in Lines Rule",
+        "body": "Surfaces are neutral tiles; colour appears only in lines, pills, stations, figures and the accent action.",
+        "section": "colors"
+      },
+      {
+        "name": "The Signage Weight Rule",
+        "body": "Anything a user scans for (a count, a day figure, a status word, a title) is Hanken Grotesk at 800 or 900; anything they read is Inter.",
+        "section": "typography"
+      },
+      {
+        "name": "The Hairline Rule",
+        "body": "Tiles separate by tone and a 1px hairline, not by shadow; a shadow means the thing is floating above the page.",
+        "section": "elevation"
+      }
+    ],
+    "dos": [
+      "**Do** keep red (#ff6b73 / #d92631), amber (#f5a524) and green (#22c56f) for overdue, due soon and healthy only, in both themes.",
+      "**Do** draw every tag as a line from `LINE_INKS`, and untagged logins on the no-line grey (#8590b4).",
+      "**Do** set titles, pills, counts and figures in Hanken Grotesk 800 to 900, and body copy in Inter 13.5px.",
+      "**Do** use the service words (Suspended, Delayed, Faulty, Crowded, Out of service, Good service) wherever status is shown as a board or pill.",
+      "**Do** separate tiles with tone and 1px hairlines; reserve shadows for floating layers.",
+      "**Do** let the accent drive only the primary action, focus, selection and active state, and pair each accent with its own `--on-accent`.",
+      "**Do** keep the left rail midnight in the day theme.",
+      "**Do** keep internal ids `valtr.theme`, `valtr.accent` and the accent key `indigo` (drawn as Cobalt) for saved-preference compatibility.",
+      "**Do** keep the train's arrival (0.9s, `cubic-bezier(.16,1,.3,1)`) as the one authored motion moment, and honour reduced motion."
+    ],
+    "donts": [
+      "**Don't** give a tag a red, amber or green line ink.",
+      "**Don't** fill large surfaces with colour; colour belongs to lines, pills, stations and figures.",
+      "**Don't** add uppercase tracked kickers or eyebrows above titles; captions are 800-weight sentence case.",
+      "**Don't** load fonts or assets from a CDN; Hanken Grotesk and Inter ship in `web_ui/fonts`.",
+      "**Don't** add a second decorative animation beside the train; other motion stays functional (fades, rises, press, toggle).",
+      "**Don't** show real user data in mocks or screenshots; use invented sites and usernames."
+    ]
+  }
+}

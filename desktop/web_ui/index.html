@@ -13,7 +13,7 @@
   <!-- BOOT -->
   <div id="screen-boot" class="screen center-screen">
     <div class="boot">
-      <div class="brand-mark lg"><i data-icon="vault"></i></div>
+      <div class="brand-mark lg"></div>
       <div class="spinner"></div>
       <p class="muted" id="boot-text">Starting secure backend…</p>
     </div>
@@ -21,9 +21,8 @@
 
   <!-- LOCK / SETUP -->
   <div id="screen-lock" class="screen center-screen hidden">
-    <div class="lock-glow"></div>
     <form class="lock-card" id="lock-form" autocomplete="off" novalidate>
-      <div class="brand-mark lg"><i data-icon="vault"></i></div>
+      <div class="brand-mark lg"></div>
       <h1 id="lock-title">Unlock Cipher</h1>
       <p class="muted" id="lock-sub">Enter your master password to open your vault.</p>
 
@@ -71,7 +70,7 @@
   <div id="screen-app" class="screen app hidden">
     <aside class="sidebar">
       <div class="sidebar-brand">
-        <div class="brand-mark"><i data-icon="vault"></i></div>
+        <div class="brand-mark"></div>
         <span>Cipher</span>
       </div>
 
@@ -83,6 +82,9 @@
         <button class="nav-item" data-view="activity"><i data-icon="activity"></i><span>Activity</span></button>
         <button class="nav-item" data-view="settings"><i data-icon="sliders"></i><span>Settings</span></button>
       </nav>
+
+      <div class="side-cap hidden" id="side-cap-lines">Tags</div>
+      <div class="side-lines" id="side-lines"></div>
 
       <div class="sidebar-foot">
         <button class="quick-card" data-action="goto-hotkey" title="Quick-access popup">
@@ -122,6 +124,7 @@
             <div class="vault-list" id="vault-list" tabindex="0"></div>
           </div>
           <div class="vault-detail" id="vault-detail"></div>
+          <aside class="vault-rail" id="vault-rail" aria-label="Vault overview"></aside>
         </div>
       </section>
 
@@ -189,7 +192,7 @@
           <div class="card">
             <div class="card-head">
               <div>
-                <h3>Personal context</h3>
+                <h2>Personal context</h2>
                 <p class="hint">Passwords containing these words are scored as weaker. Never leaves this device.</p>
               </div>
               <button class="btn btn-sm" data-action="save-context">Save</button>
@@ -202,7 +205,7 @@
           </div>
 
           <div class="card" id="gen-history-card">
-            <div class="card-head"><h3>Recently generated</h3><span class="hint">This session only</span></div>
+            <div class="card-head"><h2>Recently generated</h2><span class="hint">This session only</span></div>
             <div id="gen-history" class="gen-history"></div>
           </div>
         </div>
@@ -219,12 +222,7 @@
             <div class="health-summary">
               <h2 id="health-headline">Vault health</h2>
               <p class="muted" id="health-text"></p>
-              <div class="health-tiles">
-                <button class="tile" data-action="health-jump" data-target="weak"><span class="tile-num tone-bad" id="h-weak">0</span><span>Weak</span></button>
-                <button class="tile" data-action="health-jump" data-target="reused"><span class="tile-num tone-warn" id="h-reused">0</span><span>Reused</span></button>
-                <button class="tile" data-action="health-jump" data-target="expiring"><span class="tile-num tone-warn" id="h-expiring">0</span><span>Expiring soon</span></button>
-                <button class="tile" data-action="health-jump" data-target="expired"><span class="tile-num tone-bad" id="h-expired">0</span><span>Expired</span></button>
-              </div>
+              <div class="status-board" id="health-board" aria-label="Service status"></div>
             </div>
           </div>
           <div id="health-master" class="banner warn hidden"></div>
@@ -249,7 +247,7 @@
       <section class="view" id="view-settings">
         <div class="view-pad narrow settings">
           <div class="settings-group">
-            <h3>Security</h3>
+            <h2>Security</h2>
             <div class="card">
               <div class="set-row">
                 <div><div class="set-title">Auto-lock</div><div class="hint">Lock the vault after a period of inactivity.</div></div>
@@ -269,7 +267,7 @@
           </div>
 
           <div class="settings-group" id="settings-quick">
-            <h3>Quick access</h3>
+            <h2>Quick access</h2>
             <div class="card">
               <div class="set-row">
                 <div>
@@ -300,7 +298,7 @@
           </div>
 
           <div class="settings-group">
-            <h3>Appearance</h3>
+            <h2>Appearance</h2>
             <div class="card">
               <div class="set-row">
                 <div class="set-title">Theme</div>
@@ -318,7 +316,7 @@
           </div>
 
           <div class="settings-group">
-            <h3>Tags</h3>
+            <h2>Tags</h2>
             <div class="card">
               <div class="tag-add">
                 <input class="input" id="tag-new" placeholder="New tag name" maxlength="40">
@@ -329,7 +327,7 @@
           </div>
 
           <div class="settings-group">
-            <h3>Data</h3>
+            <h2>Data</h2>
             <div class="card">
               <div class="set-row">
                 <div><div class="set-title">Import from CSV</div><div class="hint">Chrome, Edge, Firefox, Bitwarden or a previous Cipher or Valtr export.</div></div>
@@ -344,7 +342,7 @@
           </div>
 
           <div class="settings-group">
-            <h3 class="tone-bad">Danger zone</h3>
+            <h2 class="tone-bad">Danger zone</h2>
             <div class="card danger-card">
               <div class="set-row">
                 <div><div class="set-title">Reset vault</div><div class="hint">Permanently deletes every password, note, setting and log.</div></div>

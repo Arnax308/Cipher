@@ -147,13 +147,15 @@ function lockDownNavigation(win) {
 }
 
 function createMainWindow() {
+  // Room for the list, the open login and the right rail, without spilling off a small laptop screen
+  const work = screen.getPrimaryDisplay().workAreaSize;
   mainWindow = new BrowserWindow({
-    width: 1240,
-    height: 820,
+    width: Math.min(1440, work.width - 60),
+    height: Math.min(880, work.height - 40),
     minWidth: 960,
     minHeight: 640,
     title: 'Cipher',
-    backgroundColor: '#0c0d10',
+    backgroundColor: '#0b1638',
     icon: path.join(__dirname, 'logo.png'),
     webPreferences: secureWebPreferences(),
     autoHideMenuBar: true,

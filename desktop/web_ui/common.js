@@ -83,6 +83,8 @@ const ICONS = {
   monitor: '<rect x="2" y="3" width="20" height="14" rx="2"/><path d="M8 21h8M12 17v4"/>',
   link: '<path d="M10 13a5 5 0 0 0 7.5.5l3-3a5 5 0 0 0-7-7l-1.7 1.7"/><path d="M14 11a5 5 0 0 0-7.5-.5l-3 3a5 5 0 0 0 7 7l1.7-1.7"/>',
   arrowLeft: '<path d="m12 19-7-7 7-7M19 12H5"/>',
+  arrowUp: '<path d="m5 12 7-7 7 7M12 19V5"/>',
+  arrowDown: '<path d="m19 12-7 7-7-7M12 5v14"/>',
   vault: '<rect x="3" y="3" width="18" height="18" rx="5"/><circle cx="12" cy="10.5" r="2.5"/><path d="M12 13v4"/>',
   enter: '<path d="M9 10 4 15l5 5"/><path d="M20 4v7a4 4 0 0 1-4 4H4"/>'
 };
@@ -220,17 +222,10 @@ function siteLabel(domain) {
   return host || String(domain || '');
 }
 
-function avatarStyle(domain) {
-  const key = normalizeHost(domain) || String(domain || '?');
-  let hash = 0;
-  for (const ch of key) hash = (hash * 31 + ch.charCodeAt(0)) >>> 0;
-  return `--avatar-h: ${hash % 360}`;
-}
-
-function avatar(domain, size = '') {
+function avatar(domain, size = '', line = '') {
   const label = siteLabel(domain);
   const letter = (label.replace(/[^a-z0-9]/gi, '')[0] || '?').toUpperCase();
-  return `<span class="avatar ${size}" style="${avatarStyle(domain)}">${esc(letter)}</span>`;
+  return `<span class="avatar ${size}"${line ? ` style="--line:${line}"` : ''}>${esc(letter)}</span>`;
 }
 
 function splitUsernames(username) {
@@ -373,13 +368,29 @@ function keycaps(str) {
 }
 
 // ── THEME ──
+// The 'indigo' key is kept so saved preferences still load; it now draws as cobalt.
 const ACCENTS = {
-  indigo: { label: 'Indigo', hex: '#7280ff' },
-  emerald: { label: 'Emerald', hex: '#2fbf88' },
-  sky: { label: 'Sky', hex: '#3ea2f2' },
-  amber: { label: 'Amber', hex: '#e9a23b' },
-  rose: { label: 'Rose', hex: '#ee6589' }
+  indigo: { label: 'Cobalt', hex: '#3d7bff' },
+  emerald: { label: 'Emerald', hex: '#1fb874' },
+  sky: { label: 'Sky', hex: '#1fb3e0' },
+  amber: { label: 'Amber', hex: '#f5a524' },
+  rose: { label: 'Rose', hex: '#ff5fa2' }
 };
+
+// Tags are drawn as metro lines. Red, amber and green stay reserved for overdue, due-soon and healthy,
+// so line inks avoid them.
+const LINE_INKS = ['#3d7bff', '#9d6bff', '#12b5a5', '#e2489b', '#2fb2ec', '#c98a4b', '#6f7cff', '#3fbf9f'];
+function lineColor(tag, allTags) {
+  if (!tag) return 'var(--no-line)';
+  const list = (allTags || []).map(t => t.toLowerCase());
+  let i = list.indexOf(String(tag).toLowerCase());
+  if (i < 0) { i = 0; for (const ch of String(tag).toLowerCase()) i = (i * 31 + ch.charCodeAt(0)) >>> 0; }
+  return LINE_INKS[i % LINE_INKS.length];
+}
+
+// Interchange mark: a cobalt line and an amber line meeting at one station
+const BRAND_SVG = '<svg viewBox="0 0 40 40" aria-hidden="true"><path d="M3 27h10l14-14h10" fill="none" stroke="#3d7bff" stroke-width="6" stroke-linecap="round" stroke-linejoin="round"/><path d="M20 3v34" fill="none" stroke="#f5a524" stroke-width="6" stroke-linecap="round"/><circle cx="20" cy="20" r="6.5" fill="#fff" stroke="#0e1a3f" stroke-width="3"/></svg>';
+function hydrateBrand(root = document) { $$('.brand-mark', root).forEach(el => { el.innerHTML = BRAND_SVG; }); }
 
 function readPref(key, fallback) {
   try { return localStorage.getItem(key) || fallback; } catch (e) { return fallback; }

@@ -101,10 +101,17 @@ function expand(entries) {
   });
 }
 
+// Same line colours as the main window: tags in use, sorted
+function popLineTags() {
+  const byKey = new Map();
+  for (const p of pop.passwords) if (p.category && !byKey.has(p.category.toLowerCase())) byKey.set(p.category.toLowerCase(), p.category);
+  return [...byKey.values()].sort((a, b) => a.localeCompare(b));
+}
+
 function rowHtml(r, i) {
   return `
     <div class="row ${i === pop.sel ? 'sel' : ''}" data-row="${i}">
-      ${avatar(r.entry.domain)}
+      ${avatar(r.entry.domain, '', lineColor(r.entry.category, pop.lineTags))}
       <div class="row-text"><span class="row-title">${esc(r.entry.domain)}</span><span class="row-sub">${esc(r.username || '—')}</span></div>
       <div class="row-actions">
         <button class="icon-btn" data-action="copy-user" data-row="${i}" title="Copy username">${icon('user')}</button>
@@ -116,6 +123,7 @@ function rowHtml(r, i) {
 
 function renderResults() {
   const q = $('#q').value.trim().toLowerCase();
+  pop.lineTags = popLineTags();
   const sorted = pop.passwords.slice().sort((a, b) => siteLabel(a.domain).localeCompare(siteLabel(b.domain)) || a.username.localeCompare(b.username));
   const host = $('#results');
   let html = '';

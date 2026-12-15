@@ -1,0 +1,14 @@
+{
+  "detector": {
+    "ignoreRules": [],
+    "ignoreFiles": [],
+    "ignoreValues": [
+      {
+        "rule": "overused-font",
+        "value": "inter",
+        "createdAt": "2026-12-15T10:57:36.422Z",
+        "reason": "Night metro direction contract pairs Hanken Grotesk (display) with Inter for reading; chosen by the user"
+      }
+    ]
+  }
+}
