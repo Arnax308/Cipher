@@ -152,15 +152,34 @@ async function enterApp() {
   showScreen('screen-app');
   clearInterval(statusTimer);
   statusTimer = setInterval(pollStatus, 15000);
+  state.revision = state.status?.revision;
   await loadAll();
   switchView(state.view);
 }
 
+// The backend bumps `revision` on every write. Anything saved elsewhere (the quick-access popup,
+// an import) shows up here without a restart: checked on focus, on show and every 15 s.
+let refreshing = false;
 async function pollStatus() {
+  if ($('#screen-app').classList.contains('hidden')) return;
   try {
     state.status = await api('/api/status');
-    if (!state.status.is_unlocked) showLock('Locked after inactivity.');
-  } catch (e) { /* backend restarting */ }
+  } catch (e) { return; /* backend restarting */ }
+  if (!state.status.is_unlocked) { showLock('Locked after inactivity.'); return; }
+  if (state.status.revision !== state.revision) await refreshData(state.status.revision);
+}
+
+async function refreshData(revision) {
+  if (refreshing) return;
+  refreshing = true;
+  try {
+    state.revision = revision;
+    await loadAll();
+    // Generator and Settings hold half-typed form input; everything else redraws from state
+    if (['vault', 'notes', 'health', 'activity'].includes(state.view)) renderView();
+  } finally {
+    refreshing = false;
+  }
 }
 
 function pingActivity() {
@@ -194,7 +213,6 @@ async function loadPasswords() {
 }
 
 function updateNavCounts() {
-  $('#nav-count-vault').textContent = state.passwords.length || '';
   const issues = [...state.flags.values()].filter(f => f.weak || f.reused || f.expired).length;
   $('#nav-count-health').textContent = issues || '';
   renderSideLines();
@@ -203,7 +221,6 @@ function updateNavCounts() {
 async function loadNotes() {
   try {
     state.notes = await api('/api/notes');
-    $('#nav-count-notes').textContent = state.notes.length || '';
   } catch (e) { /* locked */ }
 }
 
@@ -303,6 +320,12 @@ const VAULT_FILTERS = [
 
 const lineFor = (p) => lineColor(p.category, state.lineTags);
 
+// A login's mark in lists: its site's initial on a tile tinted with its tag's colour
+function siteTile(p, size = '') {
+  const letter = (siteLabel(p.domain).replace(/[^a-z0-9]/gi, '')[0] || '?').toUpperCase();
+  return `<span class="site-tile ${size}" style="--line:${lineFor(p)}" aria-hidden="true">${esc(letter)}</span>`;
+}
+
 // Each status has a plain name and a service word, used on the rail and the Health board
 const SERVICE = {
   overdue: { label: 'Overdue', word: 'Suspended', tone: 'bad', test: f => f.expired },
@@ -394,12 +417,9 @@ function renderVault() {
   for (const g of groups) {
     const first = g.items[0];
     const over = g.key === '0';
-    const line = over ? 'var(--bad)' : lineFor(first);
     const name = over ? 'Overdue' : first.category || 'No tag';
-    html += `<div class="line-head">${over
-      ? `<span class="line-pill overdue">${icon('clock')}${name}</span>`
-      : `<span class="line-pill" style="--line:${line}"><i></i>${esc(name)}</span>`}<em>${g.items.length}</em></div>`;
-    g.items.forEach((p, i) => {
+    html += `<div class="line-head ${over ? 'overdue' : ''}">${over ? icon('clock') : `<i style="--line:${lineFor(first)}"></i>`}<span>${esc(name)}</span><em>${g.items.length}</em></div>`;
+    g.items.forEach((p) => {
       const f = state.flags.get(p.id) || {};
       const cls = [
         p.id === state.selectedId && 'selected',
@@ -413,10 +433,9 @@ function renderVault() {
         : f.expired
           ? `<span class="entry-fig" title="Overdue by ${humanDays(-f.remaining)}">${shortDays(-f.remaining)}<small> late</small></span>`
           : `<span class="entry-fig" title="Due in ${humanDays(f.remaining)}">${shortDays(f.remaining)}</span>`;
-      const track = `track${i === 0 ? ' first' : ''}${i === g.items.length - 1 ? ' last' : ''}`;
       html += `
-      <button class="entry ${cls}" style="--line:${line}" data-action="select-entry" data-id="${p.id}">
-        <span class="${track}"><i></i></span>
+      <button class="entry ${cls}" data-action="select-entry" data-id="${p.id}">
+        ${siteTile(p)}
         <span class="entry-text">
           <span class="entry-title">${esc(p.domain)}</span>
           <span class="entry-sub">${esc(p.username)}</span>
@@ -472,31 +491,38 @@ function healthScore() {
   return { score, tone, grade, issues, dontCareCount: pws.length - cared.length };
 }
 
+// Right rail: one health card (score, then what needs doing, each a filter) and the next few due
 function renderVaultRail() {
   const host = $('#vault-rail');
   if (!host) return;
   const pws = state.passwords;
   const fl = (p) => state.flags.get(p.id) || {};
   const h = healthScore();
-  const next = pws.filter(p => !fl(p).dontCare && !fl(p).expired).sort((a, b) => fl(a).remaining - fl(b).remaining).slice(0, 5);
-  const n = (test) => pws.filter(p => test(fl(p))).length;
-  const svc = (key) => `<button class="svc" data-action="vault-filter" data-filter="${key}"><span>${SERVICE[key].label}</span>${servicePill(key, n(SERVICE[key].test))}</button>`;
+  const next = pws.filter(p => !fl(p).dontCare && !fl(p).expired).sort((a, b) => fl(a).remaining - fl(b).remaining).slice(0, 3);
+  const n = (key) => pws.filter(p => SERVICE[key].test(fl(p))).length;
+  const row = (key) => {
+    const count = n(key);
+    const tone = key === 'dontcare' || !count ? 'zero' : SERVICE[key].tone;
+    const active = state.vaultFilter === key;
+    return `<button class="rail-row ${active ? 'active' : ''}" data-action="vault-filter" data-filter="${active ? 'all' : key}" aria-pressed="${active}">
+      <span>${SERVICE[key].label}</span><b class="tone-${tone}">${count}</b></button>`;
+  };
   host.innerHTML = `
     <section class="tile-card">
-      <h3>Vault health</h3>
-      <button class="health-mini" data-action="goto-health" title="Open the full health report">
-        <span class="ring"><svg viewBox="0 0 120 120"><circle class="ring-bg" cx="60" cy="60" r="52"/><circle class="ring-fg" cx="60" cy="60" r="52" style="stroke:var(--${h.tone});stroke-dashoffset:${326.7 * (1 - h.score / 100)}"/></svg><span class="ring-text"><strong>${h.score}</strong></span></span>
-        <span><b>${h.grade}</b><p>${h.issues ? `${h.issues} login${h.issues === 1 ? ' needs' : 's need'} attention` : 'Nothing needs you right now'}</p></span>
+      <button class="health-head" data-action="goto-health" title="Open the full health report">
+        <span class="health-score tone-${h.tone}">${pws.length ? h.score : '–'}</span>
+        <span class="health-grade"><b>${h.grade}</b><small>Vault health</small></span>
+        ${icon('chevronRight')}
       </button>
+      <div class="health-bar"><i class="bg-${h.tone}" style="width:${pws.length ? h.score : 0}%"></i></div>
+      <div class="rail-rows">
+        ${['overdue', 'expiring', 'weak', 'reused', 'dontcare'].map(row).join('')}
+      </div>
     </section>
     <section class="tile-card">
-      <h3>Due next <small>soonest first</small></h3>
-      ${next.length ? next.map(p => `<button class="arrival ${fl(p).expiring ? 'soon' : ''}" style="--line:${lineFor(p)}" data-action="select-entry" data-id="${p.id}"><i></i><span>${esc(p.domain)}</span><b>${shortDays(fl(p).remaining)}</b></button>`).join('')
+      <h3>Due next</h3>
+      ${next.length ? next.map(p => `<button class="arrival ${fl(p).expiring ? 'soon' : ''}" data-action="select-entry" data-id="${p.id}">${siteTile(p, 'sm')}<span>${esc(p.domain)}</span><b>${shortDays(fl(p).remaining)}</b></button>`).join('')
         : '<p class="rail-empty">Nothing is waiting for rotation.</p>'}
-    </section>
-    <section class="tile-card">
-      <h3>Status</h3>
-      ${Object.keys(SERVICE).map(svc).join('')}
     </section>`;
 }
 
@@ -507,14 +533,14 @@ function shortDate(ms) {
   return d.toLocaleDateString(undefined, opts);
 }
 
-// The rotation journey: changed -> Motion heads-up (15 days before) -> due, with the train at today.
-// Long lifetimes compress their quiet early stretch into the first 28% (marked with a break), so the last
-// month, where the stations are, gets the room. Overdue logins extend the line past Due to today.
+// Rotation lifetime: one bar from the day the password was set to the day it's due, on a plain linear
+// scale, with a Today marker. Overdue logins stretch the scale to today and the late stretch turns red.
+// Labels never share a spot: Changed and Due hang below the bar, Today rides above it.
 const HEADS_UP_DAYS = 15;
-function journeyHtml(p, f, line) {
+function journeyHtml(p, f) {
   if (f.dontCare) {
-    return `<section class="journey out" style="--line:${line}"><div class="journey-top"><span class="journey-big">Not tracked</span>
-      <span>Out of service: marked "don't care", so no rotation reminders and no Motion task. Still checked for reuse.</span></div></section>`;
+    return `<section class="journey out"><div class="journey-top"><span class="journey-big">Not tracked</span>
+      <span>Marked "don't care": no rotation reminders and no Motion task. Still checked for reuse.</span></div></section>`;
   }
   const DAY = 864e5;
   const now = Date.now();
@@ -522,50 +548,39 @@ function journeyHtml(p, f, line) {
   const due = start + f.ttl * DAY;
   const heads = due - HEADS_UP_DAYS * DAY;
   const endT = Math.max(due, now);
-  const win = Math.max(start, heads - HEADS_UP_DAYS * DAY);
-  const compressed = win - start > 20 * DAY;
-  const SPLIT = 28;
-  const pos = (t) => {
-    t = Math.max(start, Math.min(endT, t));
-    if (!compressed) return (t - start) / (endT - start || 1) * 100;
-    return t <= win ? (t - start) / (win - start) * SPLIT : SPLIT + (t - win) / (endT - win) * (100 - SPLIT);
-  };
+  const pos = (t) => Math.max(0, Math.min(100, (t - start) / (endT - start || 1) * 100));
   const nowPos = pos(now), duePos = pos(due);
-
-  // Month ticks only inside the detailed stretch, and never on top of the "Today" label
-  const months = [];
-  const m = new Date(compressed ? win : start); m.setDate(1); m.setHours(0, 0, 0, 0); m.setMonth(m.getMonth() + 1);
-  for (; m.getTime() < endT; m.setMonth(m.getMonth() + 1)) months.push(m.getTime());
-  const step = Math.ceil(months.length / 5) || 1;
-  const ticks = months.filter((_, i) => i % step === 0).map(t => ({ x: pos(t), name: new Date(t).toLocaleDateString(undefined, { month: 'short' }) }))
-    .filter(({ x }) => x > (compressed ? SPLIT + 4 : 5) && x < 95 && Math.abs(x - nowPos) > 11);
+  const used = Math.min(100, Math.round((now - start) / (due - start || 1) * 100));
 
   const tone = f.expired ? 'over' : f.expiring ? 'soon' : '';
-  const big = f.expired ? `${humanDays(-f.remaining)} late` : humanDays(f.remaining);
-  const sub = f.expired ? 'past its rotation date. Change it to restart the clock.' : `until it's due on ${shortDate(due)}`;
-  const showHeads = f.ttl > HEADS_UP_DAYS;
-  const align = (x) => x < 8 ? 'al-l' : x > 92 ? 'al-r' : '';
-  const label = (x, title, when, cls = '') => `<span class="stop-l ${align(x)} ${cls}" style="left:${x}%"><b>${title}</b>${when}</span>`;
+  const big = f.expired ? `${humanDays(-f.remaining)} late` : `${humanDays(f.remaining)} left`;
+  const sub = f.expired ? `It was due on ${shortDate(due)}. Change it to restart the clock.`
+    : `Due on ${shortDate(due)}. ${used}% of its ${humanDays(f.ttl).replace(/s$/, '').replace(' ', '-')} life used.`;
+  const headsNote = !f.expired && f.ttl > HEADS_UP_DAYS
+    ? (heads > now ? `Motion reminds you on ${shortDate(heads)}` : `Motion reminded you on ${shortDate(heads)}`) : '';
+
+  // Overdue a long way past a short lifetime puts Due right next to Changed: merge the two labels
+  const crowded = duePos < 24;
+  const place = (x) => x < 12 ? 'al-l' : x > 88 ? 'al-r' : '';
+  const label = (x, title, when, cls = '') => `<span class="stop-l ${place(x)} ${cls}" style="left:${x}%"><b>${title}</b>${when}</span>`;
   return `
-    <section class="journey ${tone}" style="--line:${line}">
+    <section class="journey ${tone}">
       <div class="journey-top">
-        <span class="journey-big">${big}</span><span>${sub}</span>
-        ${f.expired || f.expiring ? `<button class="btn btn-sm ${f.expired ? 'btn-primary' : ''}" style="margin-left:auto" data-action="edit-entry" data-id="${p.id}">${icon('refresh')}Change password</button>` : ''}
+        <span class="journey-big">${big}</span>
+        ${f.expired || f.expiring ? `<button class="btn btn-sm ${f.expired ? 'btn-primary' : ''}" data-action="edit-entry" data-id="${p.id}">${icon('refresh')}Change password</button>` : ''}
       </div>
-      <div class="map" role="img" aria-label="Changed ${shortDate(start)}, due ${shortDate(due)}, today ${shortDate(now)}">
-        <span class="rail-line"></span><span class="rail-done" style="width:${Math.min(nowPos, duePos)}%"></span>
-        ${f.expired ? `<span class="rail-over" style="left:${duePos}%"></span>` : ''}
-        ${compressed ? `<span class="rail-gap" style="left:${SPLIT}%"></span>` : ''}
-        ${ticks.map(({ x, name }) => `<span class="tick" style="left:${x}%"></span><span class="tick-l" style="left:${x}%">${name}</span>`).join('')}
-        <span class="stn" style="left:0%"></span>
-        ${showHeads ? `<span class="stn x" style="left:${pos(heads)}%"></span>` : ''}
-        <span class="stn end" style="left:${duePos}%"></span>
-        <span class="train" style="left:${nowPos}%"></span>
-        ${label(nowPos, 'Today', shortDate(now), 'above')}
-        ${label(0, 'Changed', shortDate(start))}
-        ${showHeads ? label(pos(heads), 'Motion heads-up', shortDate(heads)) : ''}
-        ${label(duePos, 'Due', shortDate(due))}
+      <p class="journey-sub">${sub}</p>
+      <div class="life" role="img" aria-label="Changed ${shortDate(start)}, due ${shortDate(due)}, today ${shortDate(now)}">
+        <span class="life-bar"></span>
+        <span class="life-used" style="width:${Math.min(nowPos, duePos)}%"></span>
+        ${f.expired ? `<span class="life-late" style="left:${duePos}%"></span>` : ''}
+        ${f.expired ? `<span class="life-due" style="left:${duePos}%"></span>` : ''}
+        <span class="life-now" style="left:${nowPos}%"></span>
+        ${label(nowPos, 'Today', '', 'above')}
+        ${crowded ? label(0, 'Changed', `${shortDate(start)} · due ${shortDate(due)}`)
+          : label(0, 'Changed', shortDate(start)) + label(duePos, 'Due', shortDate(due))}
       </div>
+      ${headsNote ? `<p class="journey-note">${icon('clock')}${headsNote}</p>` : ''}
     </section>`;
 }
 
@@ -623,7 +638,7 @@ function renderDetail() {
   host.innerHTML = `
     <div class="detail">
       <div class="detail-head">
-        ${avatar(p.domain, 'lg', line)}
+        ${siteTile(p, 'lg')}
         <div style="min-width:0">
           <h2 class="${p.domain.length > 15 ? 'long' : ''}">${esc(p.domain).replace(/\./g, '.<wbr>')}</h2>
           <div class="sub">${badges.join('') || '<span class="dim">No issues</span>'}</div>
@@ -640,7 +655,7 @@ function renderDetail() {
         <div class="banner info">${icon('merge')}<span>${siblings.length} accounts on this site share the same password. Merge them into one entry?</span>
           <button class="btn btn-sm" data-action="merge-entries" data-id="${p.id}">Merge</button></div>` : ''}
 
-      ${journeyHtml(p, f, line)}
+      ${journeyHtml(p, f)}
 
       <div class="fields">
         <div class="frow">
@@ -895,7 +910,16 @@ async function openEntryEditor(id = null, opts = {}) {
       toast(p ? 'Login updated' : 'Login saved');
       await Promise.all([loadPasswords(), loadNotes()]);
       const saved = state.passwords.find(x => x.domain.toLowerCase() === domain.toLowerCase() && x.username.toLowerCase() === username.toLowerCase());
-      if (saved) state.selectedId = saved.id;
+      if (saved) {
+        state.selectedId = saved.id;
+        // A filter, tag or search that hides the login you just saved would make it look lost
+        if (!filteredPasswords().some(x => x.id === saved.id)) {
+          state.vaultFilter = 'all';
+          state.vaultTag = '';
+          state.query = '';
+          $('#search').value = '';
+        }
+      }
       if (state.view !== 'vault') switchView('vault'); else renderVault();
     } catch (e) {
       err.textContent = e.message;
@@ -1141,7 +1165,7 @@ function renderHealth() {
   } else master.classList.add('hidden');
 
   const row = (p, extra) => `
-    <div class="issue" style="--line:${lineFor(p)}"><span class="track"><i></i></span>
+    <div class="issue">${siteTile(p)}
       <span class="entry-text"><span class="entry-title">${esc(p.domain)}</span><span class="entry-sub">${esc(p.username)}</span></span>
       ${extra}
       <button class="btn btn-sm btn-ghost" data-action="goto-entry" data-id="${p.id}">View</button>
@@ -1752,4 +1776,6 @@ function bindStatic() {
   });
 
   for (const evt of ['pointerdown', 'keydown', 'wheel']) document.addEventListener(evt, pingActivity, { passive: true });
+  window.addEventListener('focus', pollStatus);
+  document.addEventListener('visibilitychange', () => { if (!document.hidden) pollStatus(); });
 }

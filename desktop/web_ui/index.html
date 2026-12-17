@@ -75,20 +75,23 @@
       </div>
 
       <nav class="nav">
-        <button class="nav-item active" data-view="vault"><i data-icon="key"></i><span>Passwords</span><em id="nav-count-vault"></em></button>
-        <button class="nav-item" data-view="notes"><i data-icon="note"></i><span>Secure notes</span><em id="nav-count-notes"></em></button>
+        <button class="nav-item active" data-view="vault"><i data-icon="key"></i><span>Passwords</span></button>
+        <button class="nav-item" data-view="notes"><i data-icon="note"></i><span>Secure notes</span></button>
         <button class="nav-item" data-view="generator"><i data-icon="sparkles"></i><span>Generator</span></button>
-        <button class="nav-item" data-view="health"><i data-icon="gauge"></i><span>Health</span><em id="nav-count-health" class="alert"></em></button>
-        <button class="nav-item" data-view="activity"><i data-icon="activity"></i><span>Activity</span></button>
-        <button class="nav-item" data-view="settings"><i data-icon="sliders"></i><span>Settings</span></button>
+        <button class="nav-item" data-view="health"><i data-icon="gauge"></i><span>Health</span><em id="nav-count-health" class="alert" title="Logins that need attention"></em></button>
       </nav>
 
       <div class="side-cap hidden" id="side-cap-lines">Tags</div>
       <div class="side-lines" id="side-lines"></div>
 
       <div class="sidebar-foot">
-        <button class="quick-card" data-action="goto-hotkey" title="Quick-access popup">
-          <span class="quick-title"><span class="status-dot" id="hotkey-dot"></span>Quick access</span>
+        <nav class="nav nav-minor">
+          <button class="nav-item" data-view="activity"><i data-icon="activity"></i><span>Activity</span></button>
+          <button class="nav-item" data-view="settings"><i data-icon="sliders"></i><span>Settings</span></button>
+        </nav>
+        <button class="quick-card" data-action="goto-hotkey" title="Quick access: change the shortcut">
+          <span class="status-dot" id="hotkey-dot"></span>
+          <span class="quick-title">Quick access</span>
           <span class="quick-keys" id="sidebar-hotkey"></span>
         </button>
         <div class="me">

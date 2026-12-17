@@ -35,6 +35,9 @@ async def local_only_guard(request: Request, call_next):
 
 CURRENT_KEY: bytes | None = None
 ON_DB_UPDATE = []
+# Bumped on every write, so windows that didn't make the change (the main window after a popup
+# save, say) can tell their copy is stale from /api/status and reload.
+DATA_REVISION = 0
 _last_activity = time.time()
 
 # ── Rate Limiting State ──
@@ -42,6 +45,8 @@ _unlock_failures = 0
 _last_failure_time = 0.0
 
 def notify_update():
+    global DATA_REVISION
+    DATA_REVISION += 1
     for cb in ON_DB_UPDATE:
         try: cb()
         except: pass
@@ -452,6 +457,7 @@ def get_status():
         "master_decayed": master_decayed,
         "master_ttl_days": master_ttl_days,
         "auto_lock_minutes": _auto_lock_minutes(),
+        "revision": DATA_REVISION,
     }
 
 @app.post("/api/passwords")
