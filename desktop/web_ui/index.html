@@ -124,6 +124,7 @@
         <div class="vault">
           <div class="vault-list-pane">
             <div class="filters" id="vault-filters"></div>
+            <div id="vault-bulk"></div>
             <div class="vault-list" id="vault-list" tabindex="0"></div>
           </div>
           <div class="vault-detail" id="vault-detail"></div>
@@ -218,17 +219,19 @@
       <section class="view" id="view-health">
         <div class="view-pad">
           <div class="health-hero card">
-            <div class="ring" id="health-ring">
-              <svg viewBox="0 0 120 120"><circle class="ring-bg" cx="60" cy="60" r="52"/><circle class="ring-fg" id="health-ring-fg" cx="60" cy="60" r="52"/></svg>
-              <div class="ring-text"><strong id="health-score">–</strong><span id="health-grade"></span></div>
-            </div>
             <div class="health-summary">
+              <div class="health-scoreline">
+                <span class="health-score" id="health-score">–</span>
+                <span class="health-grade"><b id="health-grade"></b><small>Vault health, out of 100</small></span>
+              </div>
+              <div class="health-bar"><i id="health-bar-fill"></i></div>
               <h2 id="health-headline">Vault health</h2>
               <p class="muted" id="health-text"></p>
-              <div class="status-board" id="health-board" aria-label="Service status"></div>
             </div>
+            <div class="rail-rows health-board" id="health-board" aria-label="Status"></div>
           </div>
           <div id="health-master" class="banner warn hidden"></div>
+          <div id="health-breach"></div>
           <div class="health-sections" id="health-sections"></div>
         </div>
       </section>

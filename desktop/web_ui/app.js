@@ -13,6 +13,8 @@ const state = {
   vaultTag: '',
   selectedId: null,
   revealed: new Set(),
+  bulk: null,          // Set of selected login ids while select mode is on
+  bulkAnchor: null,    // last toggled id, for Shift+click ranges
   noteTag: 'all',
   logFilter: 'all',
   hotkey: null,
@@ -74,6 +76,7 @@ async function showLock(reason = '') {
   state.notes = [];
   state.logs = [];
   state.revealed.clear();
+  state.bulk = null;
   $('#vault-list').innerHTML = '';
   $('#vault-detail').innerHTML = '';
   $('#notes-grid').innerHTML = '';
@@ -213,7 +216,7 @@ async function loadPasswords() {
 }
 
 function updateNavCounts() {
-  const issues = [...state.flags.values()].filter(f => f.weak || f.reused || f.expired).length;
+  const issues = [...state.flags.values()].filter(needsAttention).length;
   $('#nav-count-health').textContent = issues || '';
   renderSideLines();
 }
@@ -237,6 +240,8 @@ async function loadSettings() {
   } catch (e) { /* locked */ }
 }
 
+const needsAttention = f => f.breached || f.weak || f.reused || f.expired;
+
 function computeFlags() {
   const byKey = new Map();
   for (const p of state.passwords) if (p.category && !byKey.has(p.category.toLowerCase())) byKey.set(p.category.toLowerCase(), p.category);
@@ -254,6 +259,11 @@ function computeFlags() {
       weak: !dontCare && (p.strength_score ?? 1) < 0.5,
       reused: counts.get(p.password) > 1,
       reuseCount: counts.get(p.password),
+      // Found in a known data breach. Counted even for "don't care" logins: attackers try leaked
+      // passwords everywhere, so a leaked one shared with another site still matters.
+      breached: (p.breach_count || 0) > 0,
+      breachCount: p.breach_count || 0,
+      breachChecked: !!p.breach_checked_at,
       expired: !dontCare && remaining <= 0,
       expiring: !dontCare && remaining > 0 && remaining <= 30,
       remaining,
@@ -275,6 +285,7 @@ function switchView(view) {
     $('#search').value = '';
   }
   cancelHotkeyRecording();
+  if (view !== 'vault') state.bulk = null;
   state.view = view;
   $$('.nav-item').forEach(b => b.classList.toggle('active', b.dataset.view === view));
   $$('.view').forEach(v => v.classList.toggle('active', v.id === 'view-' + view));
@@ -315,7 +326,8 @@ const VAULT_FILTERS = [
   ['reused', 'Reused', f => f.reused],
   ['expiring', 'Due soon', f => f.expiring],
   ['dontcare', "Don't care", f => f.dontCare, true],
-  ['overdue', 'Overdue', f => f.expired, true]
+  ['overdue', 'Overdue', f => f.expired, true],
+  ['breached', 'Breached', f => f.breached, true]
 ];
 
 const lineFor = (p) => lineColor(p.category, state.lineTags);
@@ -326,18 +338,15 @@ function siteTile(p, size = '') {
   return `<span class="site-tile ${size}" style="--line:${lineFor(p)}" aria-hidden="true">${esc(letter)}</span>`;
 }
 
-// Each status has a plain name and a service word, used on the rail and the Health board
+// Each status's plain name and tone, used on the rail and the Health board
 const SERVICE = {
-  overdue: { label: 'Overdue', word: 'Suspended', tone: 'bad', test: f => f.expired },
-  expiring: { label: 'Due soon', word: 'Delayed', tone: 'warn', test: f => f.expiring },
-  weak: { label: 'Weak', word: 'Faulty', tone: 'bad', test: f => f.weak },
-  reused: { label: 'Reused', word: 'Crowded', tone: 'warn', test: f => f.reused },
-  dontcare: { label: "Don't care", word: 'Out of service', tone: 'out', test: f => f.dontCare }
+  breached: { label: 'Breached', tone: 'bad', test: f => f.breached },
+  overdue: { label: 'Overdue', tone: 'bad', test: f => f.expired },
+  expiring: { label: 'Due soon', tone: 'warn', test: f => f.expiring },
+  weak: { label: 'Weak', tone: 'bad', test: f => f.weak },
+  reused: { label: 'Reused', tone: 'warn', test: f => f.reused },
+  dontcare: { label: "Don't care", tone: 'out', test: f => f.dontCare }
 };
-function servicePill(key, value) {
-  const s = SERVICE[key];
-  return value ? `<span class="badge svc-pill ${s.tone}">${s.word}<b>${value}</b></span>` : `<span class="badge svc-pill zero">Good service</span>`;
-}
 
 // Overdue logins first, then each tag's line (untagged last); inside a line, soonest due first
 function vaultGroupKey(p) {
@@ -398,6 +407,8 @@ function renderVault() {
   }
 
   if (!items.length) {
+    if (state.bulk) state.bulk.clear();
+    renderBulkBar(items);
     list.innerHTML = `<div class="empty"><div class="empty-icon">${icon('search')}</div><h3>No matches</h3><p>Try a different search or filter.</p></div>`;
     state.selectedId = null;
     renderDetail();
@@ -405,6 +416,11 @@ function renderVault() {
   }
 
   if (!items.some(p => p.id === state.selectedId)) state.selectedId = items[0].id;
+  if (state.bulk) {
+    const visible = new Set(items.map(p => p.id));
+    for (const id of [...state.bulk]) if (!visible.has(id)) state.bulk.delete(id);
+  }
+  renderBulkBar(items);
 
   // Group runs: each group is drawn as one line, with a station per login
   const groups = [];
@@ -421,21 +437,23 @@ function renderVault() {
     html += `<div class="line-head ${over ? 'overdue' : ''}">${over ? icon('clock') : `<i style="--line:${lineFor(first)}"></i>`}<span>${esc(name)}</span><em>${g.items.length}</em></div>`;
     g.items.forEach((p) => {
       const f = state.flags.get(p.id) || {};
+      const picked = state.bulk?.has(p.id);
       const cls = [
-        p.id === state.selectedId && 'selected',
+        p.id === state.selectedId && !state.bulk && 'selected',
+        picked && 'picked',
         f.dontCare && 'dont-care',
         f.expired && 'is-overdue',
         f.expiring && 'is-soon'
       ].filter(Boolean).join(' ');
-      const dots = (f.weak ? '<span class="flag-dot bad" title="Weak password"></span>' : '') + (f.reused ? '<span class="flag-dot warn" title="Reused password"></span>' : '');
+      const dots = (f.breached ? `<span class="flag-ico" title="Found in ${fmtCount(f.breachCount)} data breaches">${icon('alert')}</span>` : '') + (f.weak ? '<span class="flag-dot bad" title="Weak password"></span>' : '') + (f.reused ? '<span class="flag-dot warn" title="Reused password"></span>' : '');
       const fig = f.dontCare
         ? `<span class="entry-fig" title="Don't care: not tracked for rotation">${icon('moon')}</span>`
         : f.expired
           ? `<span class="entry-fig" title="Overdue by ${humanDays(-f.remaining)}">${shortDays(-f.remaining)}<small> late</small></span>`
           : `<span class="entry-fig" title="Due in ${humanDays(f.remaining)}">${shortDays(f.remaining)}</span>`;
       html += `
-      <button class="entry ${cls}" data-action="select-entry" data-id="${p.id}">
-        ${siteTile(p)}
+      <button class="entry ${cls}" data-action="select-entry" data-id="${p.id}" ${state.bulk ? `aria-pressed="${!!picked}"` : ''}>
+        ${state.bulk ? `<span class="pick-box">${picked ? icon('check') : ''}</span>` : siteTile(p)}
         <span class="entry-text">
           <span class="entry-title">${esc(p.domain)}</span>
           <span class="entry-sub">${esc(p.username)}</span>
@@ -458,6 +476,7 @@ function renderVaultFilters() {
     const name = state.vaultTag === '__none__' ? 'No tag' : state.vaultTag;
     html += `<button class="chip active" data-action="side-line" data-tag="${esc(state.vaultTag)}" title="Show every tag">${esc(name)}${icon('x')}</button>`;
   }
+  html += `<button class="chip chip-select ${state.bulk ? 'active' : ''}" data-action="bulk-toggle" title="${state.bulk ? 'Done selecting (Esc)' : 'Select several logins (or Ctrl+click a row)'}">${icon('check')}${state.bulk ? 'Done' : 'Select'}</button>`;
   $('#vault-filters').innerHTML = html;
 }
 
@@ -483,12 +502,23 @@ function healthScore() {
     let s = p.strength_score ?? 0.5;
     if (f.reused) s *= 0.6;
     if (f.expired) s *= 0.8;
+    if (f.breached) s *= 0.3;
     return acc + s;
   }, 0) / cared.length * 100) : 100;
   const tone = score >= 75 ? 'good' : score >= 50 ? 'warn' : 'bad';
   const grade = !pws.length ? 'No data' : score >= 85 ? 'Excellent' : score >= 70 ? 'Good' : score >= 50 ? 'Fair' : 'At risk';
-  const issues = pws.filter(p => { const f = state.flags.get(p.id) || {}; return f.weak || f.reused || f.expired; }).length;
+  const issues = pws.filter(p => needsAttention(state.flags.get(p.id) || {})).length;
   return { score, tone, grade, issues, dontCareCount: pws.length - cared.length };
+}
+
+// Status rows on the rail and the Health board; Breached shows once a breach check has run
+function railKeys() {
+  const checked = state.passwords.some(p => p.breach_checked_at);
+  return [...(checked ? ['breached'] : []), 'overdue', 'expiring', 'weak', 'reused', 'dontcare'];
+}
+
+function fmtCount(n) {
+  return n >= 1e6 ? `${Math.round(n / 1e5) / 10}M` : n >= 1e4 ? `${Math.round(n / 1e3)}K` : Number(n).toLocaleString();
 }
 
 // Right rail: one health card (score, then what needs doing, each a filter) and the next few due
@@ -516,7 +546,7 @@ function renderVaultRail() {
       </button>
       <div class="health-bar"><i class="bg-${h.tone}" style="width:${pws.length ? h.score : 0}%"></i></div>
       <div class="rail-rows">
-        ${['overdue', 'expiring', 'weak', 'reused', 'dontcare'].map(row).join('')}
+        ${railKeys().map(row).join('')}
       </div>
     </section>
     <section class="tile-card">
@@ -567,7 +597,7 @@ function journeyHtml(p, f) {
     <section class="journey ${tone}">
       <div class="journey-top">
         <span class="journey-big">${big}</span>
-        ${f.expired || f.expiring ? `<button class="btn btn-sm ${f.expired ? 'btn-primary' : ''}" data-action="edit-entry" data-id="${p.id}">${icon('refresh')}Change password</button>` : ''}
+        ${f.expired || f.expiring ? `<button class="btn btn-sm ${f.expired ? 'btn-primary' : ''}" data-action="change-password" data-id="${p.id}">${icon('refresh')}Change password</button>` : ''}
       </div>
       <p class="journey-sub">${sub}</p>
       <div class="life" role="img" aria-label="Changed ${shortDate(start)}, due ${shortDate(due)}, today ${shortDate(now)}">
@@ -627,6 +657,7 @@ function renderDetail() {
   const line = lineFor(p);
   if (p.category) badges.push(`<span class="line-pill" style="--line:${line}"><i></i>${esc(p.category)}</span>`);
   if (f.weak) badges.push(`<span class="badge bad">${icon('alert')}Weak</span>`);
+  if (f.breached) badges.push(`<span class="badge bad" title="Seen ${Number(f.breachCount).toLocaleString()} times in known data breaches">${icon('alert')}Breached</span>`);
   if (f.reused) badges.push(`<span class="badge warn">${icon('copy')}Reused ×${f.reuseCount}</span>`);
 
   const userRow = users.length > 1
@@ -646,6 +677,7 @@ function renderDetail() {
         <div class="actions">
           ${isSite ? `<button class="icon-btn" data-action="open-site" data-host="${esc(host_)}" title="Open ${esc(host_)}">${icon('external')}</button>` : ''}
           <button class="icon-btn ${f.dontCare ? 'on' : ''}" data-action="toggle-dont-care" data-id="${p.id}" title="${f.dontCare ? 'Track this login for rotation again' : "Don't care: stop rotation reminders for this login"}" aria-pressed="${f.dontCare}">${icon('moon')}</button>
+          <button class="icon-btn" data-action="change-password" data-id="${p.id}" title="Change password">${icon('refresh')}</button>
           <button class="btn btn-sm" data-action="edit-entry" data-id="${p.id}">${icon('pencil')}Edit</button>
           <button class="icon-btn danger" data-action="delete-entry" data-id="${p.id}" title="Delete">${icon('trash')}</button>
         </div>
@@ -730,6 +762,106 @@ function humanDays(days) {
 function meterHtml(score, tone) {
   const on = score <= 0 ? 0 : score < 0.35 ? 1 : score < 0.6 ? 2 : score < 0.8 ? 3 : 4;
   return `<div class="meter" data-tone="${tone}">${[0, 1, 2, 3].map(i => `<i class="${i < on ? 'on' : ''}"></i>`).join('')}</div>`;
+}
+
+// ── Bulk actions ──
+function renderBulkBar(items) {
+  const host = $('#vault-bulk');
+  if (!state.bulk) { host.innerHTML = ''; return; }
+  const n = state.bulk.size;
+  const sel = state.passwords.filter(p => state.bulk.has(p.id));
+  const allOut = n && sel.every(p => p.dont_care);
+  const dis = n ? '' : 'disabled';
+  host.innerHTML = `
+    <div class="bulk-bar">
+      <div class="bulk-top">
+        <span class="bulk-count"><b>${n}</b> selected</span>
+        ${n < items.length ? `<button class="link-btn" data-action="bulk-all">Select all ${items.length}</button>` : ''}
+        ${n ? `<button class="link-btn" data-action="bulk-none">Clear</button>` : ''}
+        <button class="icon-btn" data-action="bulk-toggle" title="Done (Esc)">${icon('x')}</button>
+      </div>
+      <div class="bulk-actions">
+        <button class="btn btn-sm" data-action="bulk-tag" ${dis}>${icon('tag')}Tag</button>
+        <button class="btn btn-sm" data-action="bulk-dontcare" ${dis}>${icon('moon')}${allOut ? 'Track again' : "Don't care"}</button>
+        <button class="btn btn-sm btn-danger" data-action="bulk-delete" ${dis}>${icon('trash')}Delete</button>
+      </div>
+    </div>`;
+}
+
+function setBulk(on) {
+  state.bulk = on ? new Set() : null;
+  state.bulkAnchor = null;
+  renderVault();
+}
+
+function bulkPick(id, range) {
+  if (!state.bulk) state.bulk = new Set();
+  const items = filteredPasswords().map(p => p.id);
+  if (range && state.bulkAnchor != null && items.includes(state.bulkAnchor)) {
+    const [a, b] = [items.indexOf(state.bulkAnchor), items.indexOf(id)].sort((x, y) => x - y);
+    for (const i of items.slice(a, b + 1)) state.bulk.add(i);
+  } else if (state.bulk.has(id)) state.bulk.delete(id);
+  else state.bulk.add(id);
+  state.bulkAnchor = id;
+  renderVault();
+}
+
+async function bulkRun(action, extra = {}, message) {
+  const ids = [...state.bulk];
+  try {
+    await api('/api/passwords/bulk', { method: 'POST', body: { ids, action, ...extra } });
+  } catch (e) { toast(e.message, 'error'); return; }
+  state.bulk = null;
+  await Promise.all([loadPasswords(), loadTags()]);
+  renderVault();
+  toast(message(ids.length));
+}
+
+const plural = (n, word) => `${n} ${word}${n === 1 ? '' : 's'}`;
+
+async function bulkTag() {
+  await loadTags();
+  const modal = openModal({
+    title: `Tag ${plural(state.bulk.size, 'login')}`,
+    body: `
+      <div class="field"><label for="bt-tag">Tag</label>
+        <select class="input" id="bt-tag"><option value="">No tag</option>${state.tags.map(t => `<option value="${esc(t)}">${esc(t)}</option>`).join('')}<option value="__new__">+ New tag…</option></select>
+      </div>
+      <div class="field hidden" id="bt-new-wrap"><label for="bt-new">New tag name</label><input class="input" id="bt-new" maxlength="60" placeholder="e.g. Work"></div>
+      <div class="form-error" id="bt-error"></div>`,
+    foot: `<button class="btn btn-ghost" data-action="modal-close">Cancel</button><button class="btn btn-primary" id="bt-ok">Apply</button>`
+  });
+  const sel = $('#bt-tag', modal);
+  sel.addEventListener('change', () => {
+    $('#bt-new-wrap', modal).classList.toggle('hidden', sel.value !== '__new__');
+    if (sel.value === '__new__') $('#bt-new', modal).focus();
+  });
+  $('#bt-ok', modal).addEventListener('click', async () => {
+    const category = sel.value === '__new__' ? $('#bt-new', modal).value.trim() : sel.value;
+    if (sel.value === '__new__' && !category) { $('#bt-error', modal).textContent = 'Enter a name for the new tag.'; return; }
+    closeModal();
+    await bulkRun('tag', { category }, n => category ? `Tagged ${plural(n, 'login')} as ${category}` : `Removed the tag from ${plural(n, 'login')}`);
+  });
+  setTimeout(() => sel.focus(), 30);
+}
+
+async function bulkDontCare() {
+  const sel = state.passwords.filter(p => state.bulk.has(p.id));
+  const track = sel.every(p => p.dont_care);
+  await bulkRun(track ? 'track' : 'dont_care', {}, n => track ? `${plural(n, 'login')} tracked for rotation again` : `${plural(n, 'login')} marked don't care`);
+}
+
+async function bulkDelete() {
+  const sel = state.passwords.filter(p => state.bulk.has(p.id));
+  const names = sel.slice(0, 5).map(p => `<strong>${esc(p.domain)}</strong>`).join(', ') + (sel.length > 5 ? ` and ${sel.length - 5} more` : '');
+  const ok = await confirmDialog({
+    title: `Delete ${plural(sel.length, 'login')}?`,
+    message: `${names} will be permanently deleted, including their password history. This can't be undone.`,
+    confirmText: `Delete ${plural(sel.length, 'login')}`,
+    danger: true
+  });
+  if (!ok) return;
+  await bulkRun('delete', {}, n => `Deleted ${plural(n, 'login')}`);
 }
 
 async function toggleDontCare(id) {
@@ -934,6 +1066,77 @@ async function openEntryEditor(id = null, opts = {}) {
   }, 30);
 }
 
+// ── Guided password change ──
+// Walks through changing the password on the site itself (its standard change-password page, the
+// current password, a fresh generated one), then saves the new one here. The old password moves to
+// history, so a change the site rejected can still be recovered.
+function openChangeFlow(id) {
+  const p = state.passwords.find(x => x.id === id);
+  if (!p) return;
+  const host = normalizeHost(p.domain);
+  const isSite = /\.[a-z]{2,}$/i.test(host) && !/\s/.test(p.domain);
+  const fresh = () => generatePassword({ length: 20, avoidAmbiguous: true });
+  const step = (n, title, body = '') => `<li><span class="cf-n">${n}</span><div><b>${title}</b>${body}</div></li>`;
+
+  const modal = openModal({
+    title: `Change password for ${siteLabel(p.domain)}`,
+    wide: true,
+    body: `
+      <p>Change it on the site first, then save it here. Your current password moves to history, so nothing is lost if the site rejects the change.</p>
+      <ol class="cf-steps">
+        ${step(1, 'Open the site\'s change-password page', isSite
+          ? `<p>Most sites send <span class="mono">/.well-known/change-password</span> to the right page. If it doesn't, sign in and look in account or security settings.</p>
+             <div class="cf-row"><button class="btn btn-sm" data-action="open-url" data-url="https://${esc(host)}/.well-known/change-password">${icon('external')}Open change page</button><button class="btn btn-sm btn-ghost" data-action="open-site" data-host="${esc(host)}">Open ${esc(host)}</button></div>`
+          : `<p>Sign in to ${esc(p.domain)} and find its change-password setting.</p>`)}
+        ${step(2, 'Enter your current password', `<div class="cf-row"><button class="btn btn-sm" data-action="copy-password" data-id="${p.id}">${icon('copy')}Copy current password</button><span class="dim">${esc(p.username)}</span></div>`)}
+        ${step(3, 'Enter the new one', `
+          <div class="input-group" style="margin-top:8px">
+            <input class="input mono" id="cf-new" type="text" autocomplete="off" spellcheck="false">
+            <button type="button" class="icon-btn" id="cf-regen" title="Generate another">${icon('refresh')}</button>
+          </div>
+          <div class="pw-strength"><div class="meter" id="cf-meter"><i></i><i></i><i></i><i></i></div><span id="cf-strength"></span></div>
+          <div class="cf-row"><button class="btn btn-sm" id="cf-copy">${icon('copy')}Copy new password</button></div>`)}
+        ${step(4, 'Save it here once the site accepts it')}
+      </ol>
+      <div class="form-error" id="cf-error"></div>`,
+    foot: `<button class="btn btn-ghost" data-action="modal-close">Cancel</button><button class="btn btn-primary" id="cf-save">Save new password</button>`
+  });
+
+  const input = $('#cf-new', modal);
+  const meter = () => {
+    const st = estimateStrength(input.value, personalWords());
+    const m = $('#cf-meter', modal);
+    m.dataset.tone = st.tone;
+    const on = !input.value ? 0 : st.score < 0.35 ? 1 : st.score < 0.6 ? 2 : st.score < 0.8 ? 3 : 4;
+    $$('i', m).forEach((el, i) => el.classList.toggle('on', i < on));
+    $('#cf-strength', modal).textContent = input.value ? st.label : '';
+    $('#cf-strength', modal).className = input.value ? 'tone-' + st.tone : '';
+  };
+  input.value = fresh();
+  meter();
+  input.addEventListener('input', meter);
+  $('#cf-regen', modal).addEventListener('click', () => { input.value = fresh(); meter(); });
+  $('#cf-copy', modal).addEventListener('click', () => { if (input.value) copySecret(input.value, 'New password copied'); });
+  $('#cf-save', modal).addEventListener('click', async () => {
+    const password = input.value;
+    const err = $('#cf-error', modal);
+    if (!password) { err.textContent = 'Enter the new password.'; return; }
+    if (password === p.password) { err.textContent = 'That\'s the current password. Generate a new one, or type the one you set on the site.'; return; }
+    $('#cf-save', modal).disabled = true;
+    try {
+      await api(`/api/passwords/${p.id}`, { method: 'PUT', body: { domain: p.domain, username: p.username, password, category: p.category || null, note_id: p.note_id || null } });
+      closeModal();
+      toast(`Password changed for ${siteLabel(p.domain)}`);
+      state.selectedId = p.id;
+      await loadPasswords();
+      renderView();
+    } catch (e) {
+      err.textContent = e.message;
+      $('#cf-save', modal).disabled = false;
+    }
+  });
+}
+
 async function createNoteUnique(title, content, tags) {
   for (let i = 0; i < 20; i++) {
     const t = i ? `${title} (${i + 1})` : title;
@@ -1126,12 +1329,13 @@ async function savePersonalContext() {
 // ════════════════════════ HEALTH ════════════════════════
 function renderHealth() {
   const pws = state.passwords;
-  const weak = pws.filter(p => state.flags.get(p.id)?.weak);
-  const expired = pws.filter(p => state.flags.get(p.id)?.expired);
-  const expiring = pws.filter(p => state.flags.get(p.id)?.expiring);
+  const fl = (p) => state.flags.get(p.id) || {};
+  const weak = pws.filter(p => fl(p).weak);
+  const expired = pws.filter(p => fl(p).expired);
+  const expiring = pws.filter(p => fl(p).expiring);
   const reuseGroups = new Map();
   for (const p of pws) {
-    if (!state.flags.get(p.id)?.reused) continue;
+    if (!fl(p).reused) continue;
     if (!reuseGroups.has(p.password)) reuseGroups.set(p.password, []);
     reuseGroups.get(p.password).push(p);
   }
@@ -1140,23 +1344,30 @@ function renderHealth() {
   const { score, tone, grade, issues, dontCareCount } = healthScore();
 
   $('#health-score').textContent = pws.length ? score : '–';
+  $('#health-score').className = 'health-score tone-' + (pws.length ? tone : 'zero');
   $('#health-grade').textContent = grade;
-  const fg = $('#health-ring-fg');
-  fg.style.stroke = `var(--${tone})`;
-  requestAnimationFrame(() => { fg.style.strokeDashoffset = String(326.7 * (1 - (pws.length ? score : 0) / 100)); });
+  const fill = $('#health-bar-fill');
+  fill.className = 'bg-' + tone;
+  requestAnimationFrame(() => { fill.style.width = (pws.length ? score : 0) + '%'; });
 
   // issues counts logins, not problems, so it matches the sidebar badge (one login can be weak *and* reused)
   $('#health-headline').textContent = !pws.length ? 'Nothing to check yet' : issues ? `${issues} login${issues === 1 ? ' needs' : 's need'} attention` : 'Your vault is in great shape';
   $('#health-text').textContent = !pws.length
     ? 'Add some logins and Cipher will audit them for weak, reused and stale passwords.'
-    : `Checked ${pws.length} login${pws.length === 1 ? '' : 's'} for weak, reused and overdue passwords. Rotation dates come from each password's ML strength score — stronger passwords can live longer.`
+    : `Checked ${pws.length} login${pws.length === 1 ? '' : 's'} for weak, reused and overdue passwords. Rotation dates come from each password's ML strength score, so stronger passwords can live longer.`
       + (dontCareCount ? ` ${dontCareCount} marked "don't care" ${dontCareCount === 1 ? 'is' : 'are'} only checked for reuse.` : '');
-  const boardCount = { overdue: expired.length, expiring: expiring.length, weak: weak.length, reused: reusedCount, dontcare: dontCareCount };
-  const jump = { overdue: 'expired', expiring: 'expiring', weak: 'weak', reused: 'reused' };
-  $('#health-board').innerHTML = Object.keys(SERVICE).map(k => `
-    <button class="board-row" ${jump[k] && boardCount[k] ? `data-action="health-jump" data-target="${jump[k]}"` : 'data-action="vault-filter" data-filter="' + k + '"'}>
-      <span class="board-label">${SERVICE[k].label}</span>${servicePill(k, boardCount[k])}
-    </button>`).join('');
+
+  // Same rows as the rail: a count that's coloured only when something needs doing. A row with
+  // something in it jumps to its section below; Don't care has no section, so it filters the vault.
+  const breached = pws.filter(p => fl(p).breached);
+  const boardCount = { breached: breached.length, overdue: expired.length, expiring: expiring.length, weak: weak.length, reused: reusedCount, dontcare: dontCareCount };
+  const jump = { breached: 'breached', overdue: 'expired', expiring: 'expiring', weak: 'weak', reused: 'reused' };
+  $('#health-board').innerHTML = railKeys().map(k => {
+    const n = boardCount[k];
+    const toneCls = k === 'dontcare' || !n ? 'zero' : SERVICE[k].tone;
+    const act = !n ? 'disabled' : jump[k] ? `data-action="health-jump" data-target="${jump[k]}"` : `data-action="vault-filter-go" data-filter="${k}"`;
+    return `<button class="rail-row" ${act}><span>${SERVICE[k].label}</span><b class="tone-${toneCls}">${n}</b></button>`;
+  }).join('');
 
   const master = $('#health-master');
   if (state.status?.master_decayed) {
@@ -1164,25 +1375,62 @@ function renderHealth() {
     master.innerHTML = `${icon('alert')}<span>Your master password is older than its recommended ${state.status.master_ttl_days}-day lifetime.</span><button class="btn btn-sm" data-action="open-change-master">Change it</button>`;
   } else master.classList.add('hidden');
 
-  const row = (p, extra) => `
+  const row = (p, fig = '') => `
     <div class="issue">${siteTile(p)}
       <span class="entry-text"><span class="entry-title">${esc(p.domain)}</span><span class="entry-sub">${esc(p.username)}</span></span>
-      ${extra}
+      ${fig}
       <button class="btn btn-sm btn-ghost" data-action="goto-entry" data-id="${p.id}">View</button>
-      <button class="btn btn-sm" data-action="edit-entry" data-id="${p.id}">Change</button>
+      <button class="btn btn-sm" data-action="change-password" data-id="${p.id}">Change</button>
     </div>`;
+  const fig = (tone, html, title) => `<span class="issue-fig tone-${tone}" title="${title}">${html}</span>`;
+  const head = (title, n, tone) => `<h3>${title}<span class="issue-count tone-${tone}">${n}</span></h3>`;
 
+  // Most urgent first: overdue, then weak, reused, and what's coming up
+  renderBreachCard();
   const sections = [];
-  if (weak.length) sections.push(`<div class="card issue-card" id="hs-weak"><h3>Weak passwords ${servicePill('weak', weak.length)}</h3><p class="hint">Short, predictable, or found in breach dictionaries. Replace them with generated ones.</p>
-    <div class="issue-list">${weak.sort((a, b) => a.strength_score - b.strength_score).map(p => row(p, `<span class="badge bad">${Math.round(p.strength_score * 100)}/100</span>`)).join('')}</div></div>`);
-  if (reuseGroups.size) sections.push(`<div class="card issue-card" id="hs-reused"><h3>Reused passwords ${servicePill('reused', reusedCount)}</h3><p class="hint">If one of these sites is breached, attackers can get into the others. Give each a unique password.</p>
-    <div class="issue-list">${[...reuseGroups.values()].map((g, i) => `<div class="reuse-group"><span class="label">Shared by ${g.length} logins</span>${g.map(p => row(p, '')).join('')}</div>`).join('')}</div></div>`);
-  if (expired.length) sections.push(`<div class="card issue-card" id="hs-expired"><h3>Overdue for rotation ${servicePill('overdue', expired.length)}</h3><p class="hint">Older than their recommended lifetime.</p>
-    <div class="issue-list">${expired.map(p => row(p, `<span class="badge bad">${-state.flags.get(p.id).remaining}d overdue</span>`)).join('')}</div></div>`);
-  if (expiring.length) sections.push(`<div class="card issue-card" id="hs-expiring"><h3>Due soon ${servicePill('expiring', expiring.length)}</h3><p class="hint">Plan to rotate these soon.</p>
-    <div class="issue-list">${expiring.sort((a, b) => state.flags.get(a.id).remaining - state.flags.get(b.id).remaining).map(p => row(p, `<span class="badge warn">${state.flags.get(p.id).remaining}d left</span>`)).join('')}</div></div>`);
+  if (breached.length) sections.push(`<div class="card issue-card" id="hs-breached">${head('Found in data breaches', breached.length, 'bad')}<p class="hint">These exact passwords appear in leaked password lists, so attackers will try them first. Change them, even on sites you rarely use.</p>
+    <div class="issue-list">${breached.sort((a, b) => fl(b).breachCount - fl(a).breachCount).map(p => row(p, fig('bad', `${fmtCount(fl(p).breachCount)}<small>×</small>`, `Seen ${Number(fl(p).breachCount).toLocaleString()} times in known breaches`))).join('')}</div></div>`);
+  if (expired.length) sections.push(`<div class="card issue-card" id="hs-expired">${head('Overdue for rotation', expired.length, 'bad')}<p class="hint">Past their recommended lifetime. Change them to restart the clock.</p>
+    <div class="issue-list">${expired.sort((a, b) => fl(a).remaining - fl(b).remaining).map(p => row(p, fig('bad', `${shortDays(-fl(p).remaining)}<small> late</small>`, `Overdue by ${humanDays(-fl(p).remaining)}`))).join('')}</div></div>`);
+  if (weak.length) sections.push(`<div class="card issue-card" id="hs-weak">${head('Weak passwords', weak.length, 'bad')}<p class="hint">Short, predictable, or found in breach dictionaries. Replace them with generated ones.</p>
+    <div class="issue-list">${weak.sort((a, b) => a.strength_score - b.strength_score).map(p => row(p, fig('bad', `${Math.round(p.strength_score * 100)}<small>/100</small>`, 'ML strength score'))).join('')}</div></div>`);
+  if (reuseGroups.size) sections.push(`<div class="card issue-card" id="hs-reused">${head('Reused passwords', reusedCount, 'warn')}<p class="hint">If one of these sites is breached, attackers can get into the others. Give each a unique password.</p>
+    <div class="issue-list">${[...reuseGroups.values()].sort((a, b) => b.length - a.length).map(g => `<div class="reuse-group"><span class="label">Same password on ${g.length} logins</span>${g.map(p => row(p)).join('')}</div>`).join('')}</div></div>`);
+  if (expiring.length) sections.push(`<div class="card issue-card" id="hs-expiring">${head('Due soon', expiring.length, 'warn')}<p class="hint">Due within 30 days. Plan to rotate these soon.</p>
+    <div class="issue-list">${expiring.sort((a, b) => fl(a).remaining - fl(b).remaining).map(p => row(p, fig('warn', `${shortDays(fl(p).remaining)}<small> left</small>`, `Due in ${humanDays(fl(p).remaining)}`))).join('')}</div></div>`);
   if (!sections.length && pws.length) sections.push(`<div class="card"><div class="empty"><div class="empty-icon">${icon('shieldCheck')}</div><h3>No issues found</h3><p>Every password is strong, unique and within its rotation window.</p></div></div>`);
   $('#health-sections').innerHTML = sections.join('');
+}
+
+// Breach check card: what it sends, when it last ran, and the button that runs it
+let breachRunning = false;
+function renderBreachCard() {
+  const host = $('#health-breach');
+  const pws = state.passwords;
+  if (!pws.length) { host.innerHTML = ''; return; }
+  const checkedAt = pws.map(p => p.breach_checked_at).filter(Boolean).sort().pop();
+  const unchecked = pws.filter(p => !p.breach_checked_at).length;
+  const btn = `<button class="btn ${checkedAt ? '' : 'btn-primary'}" data-action="breach-check" ${breachRunning ? 'disabled' : ''}>${icon('shieldCheck')}${breachRunning ? 'Checking…' : checkedAt ? 'Check again' : 'Check now'}</button>`;
+  const privacy = 'Only the first 5 characters of each password\'s SHA-1 hash are sent to Have I Been Pwned. Your passwords, usernames and sites never leave this device.';
+  host.innerHTML = checkedAt
+    ? `<div class="breach-card"><span class="breach-icon">${icon('shield')}</span><div><b>Breach check</b><p>Last checked ${esc(relativeTime(checkedAt))}${unchecked ? ` · ${unchecked} new or changed password${unchecked === 1 ? '' : 's'} not checked yet` : ''}. <span class="dim" title="${privacy}">Private by design.</span></p></div>${btn}</div>`
+    : `<div class="breach-card"><span class="breach-icon">${icon('shield')}</span><div><b>Check for leaked passwords</b><p>Compare your passwords with billions leaked in known data breaches. ${privacy}</p></div>${btn}</div>`;
+}
+
+async function runBreachCheck() {
+  if (breachRunning) return;
+  breachRunning = true;
+  renderBreachCard();
+  try {
+    const res = await api('/api/breach-check', { method: 'POST' });
+    await loadPasswords();
+    toast(res.breached ? `${res.breached} password${res.breached === 1 ? ' was' : 's were'} found in data breaches` : `Checked ${res.checked} passwords: none found in breaches`, res.breached ? 'warn' : undefined);
+  } catch (e) {
+    toast(e.message, 'error');
+  } finally {
+    breachRunning = false;
+    if (state.view === 'health') renderHealth(); else renderView();
+  }
 }
 
 // ════════════════════════ ACTIVITY ════════════════════════
@@ -1592,10 +1840,22 @@ const actions = {
   'edit-entry': (el) => openEntryEditor(Number(el.dataset.id), { focus: el.dataset.focus }),
   'delete-entry': (el) => deleteEntry(Number(el.dataset.id)),
   'toggle-dont-care': (el) => toggleDontCare(Number(el.dataset.id)),
-  'select-entry': (el) => selectEntry(Number(el.dataset.id)),
+  'select-entry': (el, e) => {
+    const id = Number(el.dataset.id);
+    // In select mode (or with Ctrl held) a click picks the row; Shift picks a range
+    if (state.view === 'vault' && el.closest('#vault-list') && (state.bulk || e.ctrlKey || e.metaKey)) bulkPick(id, e.shiftKey);
+    else selectEntry(id);
+  },
+  'bulk-toggle': () => setBulk(!state.bulk),
+  'bulk-all': () => { for (const p of filteredPasswords()) state.bulk.add(p.id); renderVault(); },
+  'bulk-none': () => { state.bulk.clear(); state.bulkAnchor = null; renderVault(); },
+  'bulk-tag': () => bulkTag(),
+  'bulk-dontcare': () => bulkDontCare(),
+  'bulk-delete': () => bulkDelete(),
   'goto-entry': (el) => { state.vaultFilter = 'all'; state.vaultTag = ''; state.selectedId = Number(el.dataset.id); switchView('vault'); setTimeout(() => $(`#vault-list .entry[data-id="${el.dataset.id}"]`)?.scrollIntoView({ block: 'center' }), 30); },
   'merge-entries': (el) => mergeEntries(Number(el.dataset.id)),
   'vault-filter': (el) => { state.vaultFilter = el.dataset.filter; renderVault(); },
+  'vault-filter-go': (el) => { state.vaultFilter = el.dataset.filter; state.vaultTag = ''; switchView('vault'); },
   'side-line': (el) => {
     const t = el.dataset.tag;
     state.vaultTag = state.vaultTag.toLowerCase() === t.toLowerCase() ? '' : t;
@@ -1618,6 +1878,8 @@ const actions = {
     if (h) copySecret(h.password, 'Old password copied');
   },
   'open-site': (el) => window.open('https://' + el.dataset.host, '_blank'),
+  'open-url': (el) => { if (/^https:\/\//.test(el.dataset.url)) window.open(el.dataset.url, '_blank'); },
+  'change-password': (el) => openChangeFlow(Number(el.dataset.id)),
 
   'new-note': () => openNoteEditor(),
   'edit-note': (el) => openNoteEditor(Number(el.dataset.id)),
@@ -1640,6 +1902,7 @@ const actions = {
   'copy-gen-history': (el) => copySecret(state.gen.history[Number(el.dataset.index)], 'Password copied'),
   'save-context': () => savePersonalContext(),
 
+  'breach-check': () => runBreachCheck(),
   'health-jump': (el) => $('#hs-' + el.dataset.target)?.scrollIntoView({ behavior: 'smooth', block: 'start' }),
   'open-change-master': () => openChangeMaster(),
 
@@ -1716,6 +1979,7 @@ function bindStatic() {
     }
   });
   $('#vault-list').addEventListener('keydown', (e) => {
+    if (state.bulk && e.ctrlKey && e.key.toLowerCase() === 'a') { e.preventDefault(); actions['bulk-all'](); return; }
     if (e.key === 'ArrowDown') { e.preventDefault(); moveSelection(1); }
     if (e.key === 'ArrowUp') { e.preventDefault(); moveSelection(-1); }
   });
@@ -1761,6 +2025,7 @@ function bindStatic() {
     const modalOpen = !$('#modal-root').classList.contains('hidden');
     if (e.key === 'Escape') {
       if (modalOpen) { closeModal(); return; }
+      if (state.bulk && state.view === 'vault') { setBulk(false); return; }
       if (document.activeElement === $('#search') && state.query) {
         $('#search').value = '';
         state.query = '';

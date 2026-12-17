@@ -78,6 +78,10 @@ def init_db():
         "ALTER TABLE passwords ADD COLUMN category TEXT DEFAULT NULL",
         # "Don't care": a login kept for the record, never rotated (no expiry warnings, no Motion task)
         "ALTER TABLE passwords ADD COLUMN dont_care INTEGER DEFAULT 0",
+        # Breach check (Have I Been Pwned): times the password appears in known breaches, and when it
+        # was checked. NULL = not checked since the password was set.
+        "ALTER TABLE passwords ADD COLUMN breach_count INTEGER DEFAULT NULL",
+        "ALTER TABLE passwords ADD COLUMN breach_checked_at TEXT DEFAULT NULL",
     ]
     for stmt in migrations:
         try:
@@ -172,9 +176,10 @@ def update_password(p_id: int, domain: str, username: str, enc_pass: str, nonce:
         SET domain = ?, username = ?, encrypted_password = ?, nonce = ?, ttl_days = ?, strength_score = ?, note_id = ?, history = ?, category = ?
         WHERE id = ?
     ''', (domain, username, enc_pass, nonce, ttl_days, strength_score, note_id, history, category, p_id))
-    # updated_at is the rotation clock: only a new password restarts it, not a rename or re-tag
+    # updated_at is the rotation clock: only a new password restarts it, not a rename or re-tag.
+    # A new password also hasn't been breach-checked yet.
     if password_changed:
-        cursor.execute('UPDATE passwords SET updated_at = ? WHERE id = ?', (datetime.now().isoformat(), p_id))
+        cursor.execute('UPDATE passwords SET updated_at = ?, breach_count = NULL, breach_checked_at = NULL WHERE id = ?', (datetime.now().isoformat(), p_id))
     conn.commit()
     conn.close()
     write_rotation_file()
@@ -188,6 +193,38 @@ def set_dont_care(p_id: int, value: bool) -> bool:
     write_rotation_file()
     return cur.rowcount > 0
 
+def set_dont_care_many(ids: list, value: bool) -> int:
+    conn = _connect()
+    cur = conn.executemany('UPDATE passwords SET dont_care = ? WHERE id = ?', [(1 if value else 0, i) for i in ids])
+    conn.commit()
+    conn.close()
+    write_rotation_file()
+    return cur.rowcount
+
+def set_category_many(ids: list, category) -> int:
+    conn = _connect()
+    cur = conn.executemany('UPDATE passwords SET category = ? WHERE id = ?', [(category, i) for i in ids])
+    conn.commit()
+    conn.close()
+    return cur.rowcount
+
+def delete_passwords(ids: list) -> int:
+    conn = _connect()
+    cur = conn.executemany('DELETE FROM passwords WHERE id = ?', [(i,) for i in ids])
+    conn.commit()
+    conn.close()
+    write_rotation_file()
+    return cur.rowcount
+
+def set_breach_results(results: list) -> int:
+    """results: (count, checked_at, id, encrypted_password) tuples. A row whose password changed while
+    the check ran keeps its NULL (unchecked) state rather than a result for the old password."""
+    conn = _connect()
+    cur = conn.executemany('UPDATE passwords SET breach_count = ?, breach_checked_at = ? WHERE id = ? AND encrypted_password = ?', results)
+    conn.commit()
+    conn.close()
+    return cur.rowcount
+
 def delete_password(p_id: int):
     conn = _connect()
     cursor = conn.cursor()
@@ -199,7 +236,7 @@ def delete_password(p_id: int):
 def get_passwords():
     conn = _connect()
     cursor = conn.cursor()
-    cursor.execute('SELECT id, domain, username, encrypted_password, nonce, created_at, updated_at, ttl_days, strength_score, note_id, history, category, dont_care FROM passwords')
+    cursor.execute('SELECT id, domain, username, encrypted_password, nonce, created_at, updated_at, ttl_days, strength_score, note_id, history, category, dont_care, breach_count, breach_checked_at FROM passwords')
     rows = cursor.fetchall()
     conn.close()
     
@@ -218,7 +255,9 @@ def get_passwords():
             "note_id": r[9] if len(r) > 9 else None,
             "history": r[10] if len(r) > 10 and r[10] else '[]',
             "category": r[11] if len(r) > 11 else None,
-            "dont_care": bool(r[12]) if len(r) > 12 else False
+            "dont_care": bool(r[12]) if len(r) > 12 else False,
+            "breach_count": r[13] if len(r) > 13 else None,
+            "breach_checked_at": r[14] if len(r) > 14 else None
         })
     return results
 

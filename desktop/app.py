@@ -10,6 +10,9 @@ import io
 import time
 import datetime
 import base64
+import hashlib
+from concurrent.futures import ThreadPoolExecutor
+import requests
 import database
 import encryption
 from ml_engine import ml_engine
@@ -133,9 +136,16 @@ class PasswordResponse(BaseModel):
     history: List[dict] = []
     category: Optional[str] = None
     dont_care: bool = False
+    breach_count: Optional[int] = None
+    breach_checked_at: Optional[str] = None
 
 class DontCareRequest(BaseModel):
     dont_care: bool
+
+class BulkRequest(BaseModel):
+    ids: List[int]
+    action: str  # tag | dont_care | track | delete
+    category: Optional[str] = None
 
 class NoteSaveRequest(BaseModel):
     title: str
@@ -618,9 +628,85 @@ def get_all_passwords(key: bytes = Depends(require_auth)):
             note_id=r.get("note_id"),
             history=history_plain,
             category=r.get("category"),
-            dont_care=bool(r.get("dont_care"))
+            dont_care=bool(r.get("dont_care")),
+            breach_count=r.get("breach_count"),
+            breach_checked_at=r.get("breach_checked_at")
         ))
     return results
+
+@app.post("/api/passwords/bulk")
+def bulk_update(req: BulkRequest, key: bytes = Depends(require_auth)):
+    known = {r["id"]: r for r in database.get_passwords()}
+    ids = sorted({i for i in req.ids if i in known})
+    if not ids:
+        raise HTTPException(status_code=400, detail="No logins selected.")
+    n = len(ids)
+    what = f"{n} login{'s' if n != 1 else ''}"
+    if req.action == "tag":
+        category = (req.category or "").strip() or None
+        database.set_category_many(ids, category)
+        if category:
+            stored = get_stored_tags()
+            if not any(t.lower() == category.lower() for t in stored):
+                save_stored_tags(stored + [category])
+        database.add_security_log('PASSWORD_UPDATE', f'Tagged {what} as {category}' if category else f'Removed the tag from {what}', 'info')
+    elif req.action in ("dont_care", "track"):
+        database.set_dont_care_many(ids, req.action == "dont_care")
+        database.add_security_log('PASSWORD_UPDATE', f"Marked {what} as don't care" if req.action == "dont_care" else f'Tracked {what} for rotation again', 'info')
+    elif req.action == "delete":
+        database.delete_passwords(ids)
+        sites = ", ".join(sorted({known[i]["domain"] for i in ids})[:5])
+        database.add_security_log('PASSWORD_DELETE', f'Deleted {what}: {sites}{" and more" if n > 5 else ""}', 'warn')
+    else:
+        raise HTTPException(status_code=400, detail="Unknown action.")
+    notify_update()
+    return {"updated": n}
+
+# ── Breach check (Have I Been Pwned, k-anonymity) ──
+# Only the first 5 hex characters of each password's SHA-1 hash are sent; the service returns every
+# breached hash suffix with that prefix, and the match happens here. Padding hides how many real
+# matches a prefix has. Passwords, usernames and sites never leave this machine.
+PWNED_RANGE_URL = "https://api.pwnedpasswords.com/range/"
+
+def _pwned_range(prefix: str) -> dict:
+    res = requests.get(PWNED_RANGE_URL + prefix, headers={"Add-Padding": "true", "User-Agent": "Cipher-password-manager"}, timeout=12)
+    res.raise_for_status()
+    found = {}
+    for line in res.text.splitlines():
+        suffix, _, count = line.partition(":")
+        try:
+            n = int(count.strip())
+        except ValueError:
+            continue
+        if n > 0:  # padding lines carry a count of 0
+            found[suffix.strip().upper()] = n
+    return found
+
+@app.post("/api/breach-check")
+def breach_check(key: bytes = Depends(require_auth)):
+    rows = database.get_passwords()
+    hashes = {}
+    for r in rows:
+        try:
+            plaintext = encryption.decrypt_data(base64.b64decode(r["encrypted_password"]), base64.b64decode(r["nonce"]), key)
+        except Exception:
+            continue
+        hashes[r["id"]] = (hashlib.sha1(plaintext.encode("utf-8")).hexdigest().upper(), r["encrypted_password"])
+    if not hashes:
+        return {"checked": 0, "breached": 0, "checked_at": None}
+    prefixes = sorted({h[:5] for h, _ in hashes.values()})
+    try:
+        with ThreadPoolExecutor(max_workers=6) as pool:
+            ranges = dict(zip(prefixes, pool.map(_pwned_range, prefixes)))
+    except requests.RequestException:
+        raise HTTPException(status_code=502, detail="Couldn't reach Have I Been Pwned. Check your internet connection and try again.")
+    checked_at = datetime.datetime.now().isoformat()
+    results = [(ranges[h[:5]].get(h[5:], 0), checked_at, pid, enc) for pid, (h, enc) in hashes.items()]
+    database.set_breach_results(results)
+    breached = sum(1 for count, *_ in results if count)
+    database.add_security_log('BREACH_CHECK', f'Checked {len(results)} passwords against known breaches: {breached} found', 'warn' if breached else 'info')
+    notify_update()
+    return {"checked": len(results), "breached": breached, "checked_at": checked_at}
 
 @app.get("/api/generate")
 def generate_personalized_password(key: bytes = Depends(require_auth)):

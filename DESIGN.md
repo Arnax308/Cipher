@@ -123,12 +123,6 @@ components:
   chip-active:
     backgroundColor: "{colors.porcelain-ink}"
     textColor: "{colors.midnight-enamel}"
-  service-pill-suspended:
-    backgroundColor: "{colors.signal-red-fill}"
-    textColor: "#ffffff"
-    rounded: "{rounded.pill}"
-    padding: "0 11px"
-    height: "26px"
   input:
     backgroundColor: "{colors.enamel-deep}"
     textColor: "{colors.porcelain-ink}"
@@ -175,7 +169,7 @@ components:
 
 Cipher keeps the palette of a transit map after dark, not its diagrams. Each tag owns a line ink; each login carries that ink on a small tile; each password has a lifetime that runs from the day it was changed to the day it is due, and the app's job is to say plainly which ones need attention next. The ground is midnight-blue enamel with porcelain-white ink, and a porcelain day theme keeps every role so the vault reads the same at noon. Colour lives in dots, tiles, pills and figures, never in large fields: surfaces stay quiet tiles on hairlines so the inks and the three status signals carry all the meaning.
 
-Plain words beat metaphor wherever someone scans. The sidebar lists tags with a coloured dot and a count. The register groups logins under plain headings (a dot and the tag name; Overdue in red with a clock) and marks each row with a site-initial tile tinted in its tag's ink. The right rail is one health card whose rows say Overdue, Due soon, Weak, Reused and Don't care, each a filter. The open login's signature is the rotation lifetime bar: Changed on the left, Due on the right, a Today marker riding above, and the late stretch striped red. The service words (Suspended, Delayed, Faulty, Crowded, Out of service, Good service) survive only on the full Health board, where status is read as a board.
+Plain words beat metaphor wherever someone scans. The sidebar lists tags with a coloured dot and a count. The register groups logins under plain headings (a dot and the tag name; Overdue in red with a clock) and marks each row with a site-initial tile tinted in its tag's ink. The right rail is one health card whose rows say Overdue, Due soon, Weak, Reused and Don't care, each a filter. The open login's signature is the rotation lifetime bar: Changed on the left, Due on the right, a Today marker riding above, and the late stretch striped red. The Health view uses the same plain rows and words at full width.
 
 Type is chunky and confident where it carries figures and names (Hanken Grotesk at 800 to 900) and plain where it is read (Inter). The world refuses the category's grey list with a single blue accent; it also refuses Motion's game-like look, staying calm and trustworthy.
 
@@ -195,9 +189,9 @@ A dark enamel ground with porcelain ink, a user-picked accent for action and foc
 - **Cobalt** (#3d7bff; fill #2f63e0, hover #2856c8): the default accent. Drives the primary button, focus rings, selection, caret, range fill, active nav icon and switch-on state. The user may swap it from the accent picker (Cobalt, Emerald, Sky, Amber, Rose); each accent supplies its own `--accent`, `--accent-fill`, `--accent-strong` and `--on-accent` so text on the fill stays legible. Soft (17%), line (55%) and ink (62% toward text) mixes derive from it.
 
 ### Status signals
-- **Signal Red** (#ff6b73 ink, #d92631 fill; day #d4202c): overdue and danger only. The Overdue heading, late day figures, nonzero Overdue and Weak counts on the rail, the overdue lifetime bar (figure, Today marker, striped late stretch), the soft nav alert count, Health's "Suspended" and "Faulty" pills, destructive buttons, form errors.
-- **Signal Amber** (#f5a524; day ink #985a00): due soon and caution. Due-soon day figures, nonzero Due soon and Reused counts on the rail, the due-soon lifetime bar (figure, used stretch, Today marker), Health's "Delayed" and "Crowded" pills, warn banners.
-- **Signal Green** (#22c56f; day #0f9a52): healthy. Strong meters, the health score and bar when good, satisfied requirements, the quick-access status dot.
+- **Signal Red** (#ff6b73 ink, #d92631 fill; day #d4202c): overdue and danger only. Breached logins (row icon, badge, counts, section), the Overdue heading, late day figures, nonzero Overdue and Weak counts on the rail, the overdue lifetime bar (figure, Today marker, striped late stretch), the soft nav alert count, Overdue and Weak counts on the Health board and its section headings, destructive buttons, form errors.
+- **Signal Amber** (#f5a524; day ink #985a00): due soon and caution. Due-soon day figures, nonzero Due soon and Reused counts on the rail, the due-soon lifetime bar (figure, used stretch, Today marker), Due soon and Reused counts on the Health board and its section headings, warn banners.
+- **Signal Green** (#22c56f; day #0f9a52): healthy. Strong meters, the health score and bar (rail and Health view) when good, satisfied requirements, the quick-access status dot.
 
 ### Line inks (tags)
 - **Cobalt Line** (#3d7bff), **Violet Line** (#9d6bff), **Teal Line** (#12b5a5), **Magenta Line** (#e2489b), **Sky Line** (#2fb2ec), **Ochre Line** (#c98a4b), **Periwinkle Line** (#6f7cff), **Jade Line** (#3fbf9f): assigned in tag order by `lineColor()` from `LINE_INKS`, hashed when a tag is unknown. Used for the sidebar tag dot, the register group-heading dot, the site tile (ink at 22% over the tile, initial mixed 45% toward text), the tag pill in the open login's header (18% fill, ink mixed 58% toward text), the popup's station avatar ring and the Settings tag pills. The lifetime bar does not use line ink: it measures time, not tags.
@@ -225,7 +219,7 @@ A dark enamel ground with porcelain ink, a user-picked accent for action and foc
 **Mono Font:** Cascadia Mono (fallback Cascadia Code, Consolas) for credentials, generated passwords and event names; digits and symbols in generated passwords take `--pw-digit` (blue) and `--pw-symbol` (orange).
 
 ### Hierarchy
-- **Hero Figure** (900, 34 to 40px, 1, -0.03em): the lifetime bar's "40 days left" or "2 months late" at 34px, tinted by status; the rail health score and the Health ring score at 40px.
+- **Hero Figure** (900, 34 to 40px, 1, -0.03em): the lifetime bar's "40 days left" or "2 months late" at 34px, tinted by status; the rail health score at 40px and the Health view score at 56px.
 - **Display** (900, 32px, 1, -0.03em): page titles in the top bar.
 - **Headline** (900, 30px, 1.05, -0.025em): the open login's host; drops to 23px for long hosts and breaks at dots.
 - **Title** (800, 15 to 18px, -0.01em): card, tile, section and modal headings (modal 22px at 900).
@@ -258,7 +252,7 @@ Mostly flat tonal layering: ground, tile, raised tile, high tile, separated by 1
 
 ## Shapes
 
-Generous, consistent rounding: 8px small controls, rail rows and small site tiles, 10px site tiles, 11px buttons, inputs, rows and nav, 15px banners and inner panels, 16px the large site tile, 20px cards, tiles, modals and the lifetime card. Pills (chips, badges, tag pills, service pills) are fully round. Tags show as 8px dots in lists and an 18 by 6px rounded dash on Settings tag pills. Bars (lifetime, health, meter) are 6 to 8px fully rounded. The station disc (a porcelain circle ringed in line ink) survives only as the quick-access popup's avatar and the range thumb. Dashed borders appear only for "create new" affordances; diagonal red stripes mark the late stretch of an overdue lifetime bar.
+Generous, consistent rounding: 8px small controls, rail rows and small site tiles, 10px site tiles, 11px buttons, inputs, rows and nav, 15px banners and inner panels, 16px the large site tile, 20px cards, tiles, modals and the lifetime card. Pills (chips, badges, tag pills) are fully round. Tags show as 8px dots in lists and an 18 by 6px rounded dash on Settings tag pills. Bars (lifetime, health, meter) are 6 to 8px fully rounded. The station disc (a porcelain circle ringed in line ink) survives only as the quick-access popup's avatar and the range thumb. Dashed borders appear only for "create new" affordances; diagonal red stripes mark the late stretch of an overdue lifetime bar.
 
 ## Components
 
@@ -273,8 +267,8 @@ Signage-weight labels on rounded slabs. 36px tall, 11px radius, Hanken Grotesk 7
 ### Chips and filters
 Pills 30px tall, strong hairline, secondary ink, a chunky tabular count. Active flips to porcelain fill with enamel text.
 
-### Service pills and badges
-24 to 26px pills at 800, used on the Health view only. Suspended and Faulty use the solid red fill with white; Delayed and Crowded use amber soft fill with amber ink; Out of service uses the high tile; Good service is an outlined ghost pill in tertiary ink.
+### Badges
+24 to 26px pills at 800 for small inline states (Weak, Reused, Don't care in the open login's header). Status counts are never pills: they are Hanken Grotesk figures in the status colour, quiet tertiary at zero.
 
 ### Inputs
 40px wells, 11px radius, strong hairline, enamel-deep fill (white in day). Focus turns the border accent with a 3px accent-soft halo. Switches are 40 by 23px; the range is a 6px line whose thumb is a station disc ringed in accent.
@@ -289,7 +283,16 @@ Logins grouped under plain sticky headings: an 8px ink dot, the tag name at 800 
 A 20px-radius tile: the hero figure ("40 days left", "2 months late") with the Change password button beside it when due soon or overdue, then one plain sentence ("Due on Jan 26, 2027. 83% of its 8-month life used."). Below, an 8px bar on a linear time scale (no compression, no month ticks) from the change date to the due date. The used stretch is porcelain-grey ink on a healthy login and amber when due soon. A 14px Today marker (a dot with a short stem, ringed in the tile colour) sits on the bar with its label above. Changed and Due hang below at their ends. Overdue logins stretch the scale to today: the used stretch turns tertiary grey, a thin ink notch marks Due, and the stretch past Due is striped red; when Due would crowd Changed (under 24% of the way), the two merge into one label. A hairline-topped note at the foot says when Motion reminds (or reminded) you. Don't-care logins show "Not tracked" instead of a bar.
 
 ### Right rail and Health board
-The rail is two tiles. The health tile opens with the score as a 40px hero figure tinted by tone, the grade and "Vault health" beside it, and a chevron to the Health view; a 6px bar fills to the score in the same tone. Below, 34px rows read Overdue, Due soon, Weak, Reused and Don't care, each with a 15px count: red or amber when nonzero, quiet tertiary when zero, and Don't care always quiet. Each row filters the register; the active one takes the raised tile and a hairline inset, and clicking it again clears the filter. The second tile, Due next, lists the next three logins with a small site tile, the host and a day figure. The Health view keeps the score ring and shows the service board at full width as 46px rows with service pills, then issue cards whose rows lead with the site tile.
+The rail is two tiles. The health tile opens with the score as a 40px hero figure tinted by tone, the grade and "Vault health" beside it, and a chevron to the Health view; a 6px bar fills to the score in the same tone. Below, 34px rows read Breached (once a breach check has run), Overdue, Due soon, Weak, Reused and Don't care, each with a 15px count: red or amber when nonzero, quiet tertiary when zero, and Don't care always quiet. Each row filters the register; the active one takes the raised tile and a hairline inset, and clicking it again clears the filter. The second tile, Due next, lists the next three logins with a small site tile, the host and a day figure. The Health view repeats the same pieces at full width: a hero card with the score at 56px, the grade, an 8px bar, a headline ("8 logins need attention") and one explanatory paragraph, with the status rows in a 280px column to the right (stacked beneath below 1100px). Rows with a count jump to their section; zero rows are disabled; Don't care opens the register filtered to those logins. Between the hero and the sections sits the breach-check card (see below). Sections follow in urgency order (Found in data breaches, Overdue, Weak, Reused, Due soon), each a card with a plain title, a coloured count, a one-line hint and 56px rows: site tile, host and username, a status figure ("859K×", "1.1y late", "12/100", "12d left") and View / Change buttons. Reused logins sit in groups headed "Same password on N logins".
+
+### Breach-check card
+A 20px-radius tile with a 38px accent-soft icon square, a title and one line of copy, and the button on the right. Before the first check it says what is sent ("only the first 5 characters of each password's SHA-1 hash", to Have I Been Pwned) and the button is primary ("Check now"). After a check it shows when it last ran, how many new or changed passwords are unchecked, and a secondary "Check again"; the privacy note moves into a dotted-underline tooltip. While running, the button reads "Checking…" and is disabled. A breached login also shows a red alert icon among its row flags and a "Breached" badge in the open login's header.
+
+### Change-password flow
+A wide modal titled "Change password for {site}" with four numbered steps on 26px circles: open the site's `/.well-known/change-password` page (or its homepage), copy the current password, take a freshly generated 20-character password (editable, regenerate button, strength meter, copy), and save. The opening line promises the old password moves to history. Opened from the lifetime bar's "Change password" button, the refresh icon in the open login's header, and every "Change" button on Health. Numbers are used here because the order matters.
+
+### Select mode (bulk actions)
+A "Select" chip at the end of the register's filter row (or Ctrl+click on a row) turns rows' site tiles into 22px checkboxes; Shift+click picks a range, Ctrl+A picks everything visible, Esc leaves. Picked rows take the accent-soft fill and an accent-fill checkbox. A raised bar above the list shows the count, "Select all N" and "Clear", then Tag, Don't care (or Track again when every pick is already don't care) and a danger Delete. Selection never includes rows hidden by a filter or search, and Delete always confirms with the sites it names.
 
 ### Site tile
 A rounded square (10px radius) carrying the site's initial at 900 on the tag's ink at 22% over the tile, the initial mixed 45% toward text. 26px (Due next), 34px (register and Health issues) and 56px at 16px radius (open login header).
@@ -309,12 +312,12 @@ Same tokens: search well 44px at 13px radius, detected-site chip in accent fill,
 - **Do** keep red (#ff6b73 / #d92631), amber (#f5a524) and green (#22c56f) for overdue, due soon and healthy only, in both themes.
 - **Do** give every tag an ink from `LINE_INKS`, and untagged logins the no-line grey (#8590b4).
 - **Do** set titles, pills, counts and figures in Hanken Grotesk 800 to 900, and body copy in Inter 13.5px.
-- **Do** use plain status names (Overdue, Due soon, Weak, Reused, Don't care) wherever someone scans: the register, the right rail and filters. Keep the service words (Suspended, Delayed, Faulty, Crowded, Out of service, Good service) to the Health board's pills.
+- **Do** use the plain status names (Breached, Overdue, Due soon, Weak, Reused, Don't care) everywhere status appears: the register, the right rail, the Health view and filters.
 - **Do** separate tiles with tone and 1px hairlines; reserve shadows for floating layers.
 - **Do** let the accent drive only the primary action, focus, selection and active state, and pair each accent with its own `--on-accent`.
 - **Do** keep the left rail midnight in the day theme.
 - **Do** keep internal ids `valtr.theme`, `valtr.accent` and the accent key `indigo` (drawn as Cobalt) for saved-preference compatibility.
-- **Do** keep motion functional (fades, rises, press, toggle, bar and ring fills on `cubic-bezier(.16,1,.3,1)`), and honour reduced motion.
+- **Do** keep motion functional (fades, rises, press, toggle, bar fills on `cubic-bezier(.16,1,.3,1)`), and honour reduced motion.
 
 ### Don't:
 - **Don't** give a tag a red, amber or green line ink.
@@ -322,5 +325,5 @@ Same tokens: search well 44px at 13px radius, detected-site chip in accent fill,
 - **Don't** add uppercase tracked kickers or eyebrows above titles; captions are 800-weight sentence case.
 - **Don't** load fonts or assets from a CDN; Hanken Grotesk and Inter ship in `web_ui/fonts`.
 - **Don't** add decorative animation; motion stays functional (fades, rises, press, toggle, fills).
-- **Don't** bring back metro diagrams (tracks between rows, station rings, trains, compressed scales) in the register or the lifetime bar; they read as clutter.
+- **Don't** bring back metro diagrams (tracks between rows, station rings, trains, compressed scales), service nicknames (Suspended, Faulty, Crowded) or progress rings; they read as clutter.
 - **Don't** show real user data in mocks or screenshots; use invented sites and usernames.
