@@ -142,6 +142,13 @@ class PasswordResponse(BaseModel):
 class DontCareRequest(BaseModel):
     dont_care: bool
 
+class SplitAccount(BaseModel):
+    username: str
+    source: str = "current"  # "current", or the index of a password in the login's history
+
+class SplitRequest(BaseModel):
+    accounts: List[SplitAccount]
+
 class BulkRequest(BaseModel):
     ids: List[int]
     action: str  # tag | dont_care | track | delete
@@ -633,6 +640,73 @@ def get_all_passwords(key: bytes = Depends(require_auth)):
             breach_checked_at=r.get("breach_checked_at")
         ))
     return results
+
+@app.post("/api/passwords/{item_id}/split")
+def split_login(item_id: int, req: SplitRequest, key: bytes = Depends(require_auth)):
+    """Split a login that holds several usernames ("a@x.com, 555-0100") into one login per account.
+    Each account takes the current password or one from the login's history, so an account whose
+    password was overwritten by a shared change gets its own password back."""
+    row = database.get_password_by_id(item_id)
+    if not row:
+        raise HTTPException(status_code=404, detail="Password not found")
+    accounts = [(a.username.strip(), a.source) for a in req.accounts]
+    names = [u for u, _ in accounts]
+    if len(accounts) < 2 or not all(names):
+        raise HTTPException(status_code=400, detail="Give at least two usernames to split into.")
+    if len({u.lower() for u in names}) != len(names):
+        raise HTTPException(status_code=400, detail="Each account needs a different username.")
+    for u in names:
+        clash = database.get_password_by_domain_user(row["domain"], u)
+        if clash and clash["id"] != item_id:
+            raise HTTPException(status_code=409, detail=f"{row['domain']} already has a separate login for {u}.")
+
+    try:
+        history = json.loads(row.get("history") or "[]")
+    except ValueError:
+        history = []
+
+    def decrypt(enc, nonce):
+        return encryption.decrypt_data(base64.b64decode(enc), base64.b64decode(nonce), key)
+
+    current_pw = decrypt(row["encrypted_password"], row["nonce"])
+    info = get_user_info()
+
+    def resolve(source):
+        """(password, when it was set, history older than it) for a source."""
+        if source == "current":
+            return current_pw, row["updated_at"], history
+        try:
+            i = int(source)
+            h = history[i]
+        except (ValueError, IndexError):
+            raise HTTPException(status_code=400, detail="That previous password isn't in this login's history.")
+        # A history entry's timestamp is when it was replaced, so it was set when the one before it was
+        set_at = history[i - 1]["timestamp"] if i > 0 else row["created_at"]
+        return decrypt(h["encrypted_password"], h["nonce"]), set_at, history[:i]
+
+    built = []
+    for username, source in accounts:
+        pw, set_at, older = resolve(source)
+        score, ttl = ml_engine.score_password(pw, info)
+        enc, nonce = encryption.encrypt_data(pw, key)
+        built.append({"username": username, "password": pw, "enc": base64.b64encode(enc).decode(), "nonce": base64.b64encode(nonce).decode(),
+                      "score": score, "ttl": ttl, "updated_at": set_at, "history": older})
+
+    first, rest = built[0], built[1:]
+    first_history = first["history"]
+    if first["password"] != current_pw:
+        # The row's current password isn't this account's: keep it in history rather than drop it
+        first_history = first_history + [{"encrypted_password": row["encrypted_password"], "nonce": row["nonce"], "timestamp": datetime.datetime.now().isoformat()}]
+    new_ids = database.split_password(
+        item_id,
+        {"username": first["username"], "enc": first["enc"], "nonce": first["nonce"], "ttl": first["ttl"], "score": first["score"],
+         "history": json.dumps(first_history[-20:]), "updated_at": first["updated_at"], "password_changed": first["password"] != current_pw},
+        [{"domain": row["domain"], "username": b["username"], "enc": b["enc"], "nonce": b["nonce"], "created_at": row["created_at"],
+          "updated_at": b["updated_at"], "ttl": b["ttl"], "score": b["score"], "history": json.dumps(b["history"][-20:]),
+          "category": row.get("category")} for b in rest])
+    database.add_security_log('PASSWORD_UPDATE', f'Split the {row["domain"]} login into {len(built)} accounts', 'info')
+    notify_update()
+    return {"ids": {first["username"]: item_id, **{b["username"]: i for b, i in zip(rest, new_ids)}}}
 
 @app.post("/api/passwords/bulk")
 def bulk_update(req: BulkRequest, key: bytes = Depends(require_auth)):

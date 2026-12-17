@@ -225,6 +225,27 @@ def set_breach_results(results: list) -> int:
     conn.close()
     return cur.rowcount
 
+def split_password(p_id: int, first: dict, others: list) -> list:
+    """Turn one login with several usernames into one login per account, in one transaction.
+    first: new values for the existing row; others: rows to add. Returns the new rows' ids."""
+    conn = _connect()
+    cur = conn.cursor()
+    cur.execute('SELECT dont_care FROM passwords WHERE id = ?', (p_id,))
+    dont_care = (cur.fetchone() or [0])[0] or 0
+    reset_breach = ', breach_count = NULL, breach_checked_at = NULL' if first["password_changed"] else ''
+    cur.execute(f'UPDATE passwords SET username = ?, encrypted_password = ?, nonce = ?, ttl_days = ?, strength_score = ?, history = ?, updated_at = ?{reset_breach} WHERE id = ?',
+                (first["username"], first["enc"], first["nonce"], first["ttl"], first["score"], first["history"], first["updated_at"], p_id))
+    ids = []
+    for o in others:
+        cur.execute('INSERT INTO passwords (domain, username, encrypted_password, nonce, created_at, updated_at, ttl_days, strength_score, note_id, history, category, dont_care) '
+                    'VALUES (?, ?, ?, ?, ?, ?, ?, ?, NULL, ?, ?, ?)',
+                    (o["domain"], o["username"], o["enc"], o["nonce"], o["created_at"], o["updated_at"], o["ttl"], o["score"], o["history"], o["category"], dont_care))
+        ids.append(cur.lastrowid)
+    conn.commit()
+    conn.close()
+    write_rotation_file()
+    return ids
+
 def delete_password(p_id: int):
     conn = _connect()
     cursor = conn.cursor()

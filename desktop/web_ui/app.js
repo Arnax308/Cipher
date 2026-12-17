@@ -551,7 +551,7 @@ function renderVaultRail() {
     </section>
     <section class="tile-card">
       <h3>Due next</h3>
-      ${next.length ? next.map(p => `<button class="arrival ${fl(p).expiring ? 'soon' : ''}" data-action="select-entry" data-id="${p.id}">${siteTile(p, 'sm')}<span>${esc(p.domain)}</span><b>${shortDays(fl(p).remaining)}</b></button>`).join('')
+      ${next.length ? next.map(p => `<button class="arrival ${fl(p).expiring ? 'soon' : ''}" data-action="select-entry" data-id="${p.id}">${siteTile(p, 'sm')}<span>${esc(p.domain)}${sameSiteAccounts(p).length ? `<small>${esc(splitUsernames(p.username)[0] || p.username)}</small>` : ''}</span><b>${shortDays(fl(p).remaining)}</b></button>`).join('')
         : '<p class="rail-empty">Nothing is waiting for rotation.</p>'}
     </section>`;
 }
@@ -630,6 +630,30 @@ function moveSelection(delta) {
   if (next) selectEntry(next.id, true);
 }
 
+// Other logins on the same site (separate accounts), for the account strip and labels
+function sameSiteAccounts(p) {
+  const host = normalizeHost(p.domain);
+  return state.passwords.filter(o => o.id !== p.id && normalizeHost(o.domain) === host);
+}
+
+// "google.com" alone when it's the only login there, "you@x.com on google.com" when there are several
+function loginName(p) {
+  return sameSiteAccounts(p).length ? `${splitUsernames(p.username)[0] || p.username} on ${siteLabel(p.domain)}` : siteLabel(p.domain);
+}
+
+// Pairs the user said are separate accounts: never suggest merging them again
+const KEEP_APART_KEY = 'cipher.keepApart';
+function keepApartKey(group) { return group.map(g => g.id).sort((a, b) => a - b).join('-'); }
+function isKeptApart(group) {
+  try { return JSON.parse(localStorage.getItem(KEEP_APART_KEY) || '[]').includes(keepApartKey(group)); } catch { return false; }
+}
+function keepApart(group) {
+  let list = [];
+  try { list = JSON.parse(localStorage.getItem(KEEP_APART_KEY) || '[]'); } catch { /* reset */ }
+  list.push(keepApartKey(group));
+  localStorage.setItem(KEEP_APART_KEY, JSON.stringify([...new Set(list)]));
+}
+
 function sameSitePasswordSiblings(p) {
   const host = normalizeHost(p.domain);
   return state.passwords.filter(o => normalizeHost(o.domain) === host && o.password === p.password);
@@ -651,6 +675,8 @@ function renderDetail() {
   const isSite = /\.[a-z]{2,}$/i.test(host_) && !/\s/.test(p.domain);
   const note = p.note_id ? state.notes.find(n => n.id === p.note_id) : null;
   const siblings = sameSitePasswordSiblings(p);
+  const accounts = sameSiteAccounts(p);
+  const suggestMerge = siblings.length > 1 && !isKeptApart(siblings);
 
   const badges = [];
   if (f.dontCare) badges.push(`<span class="badge">${icon('moon')}Don't care</span>`);
@@ -672,6 +698,7 @@ function renderDetail() {
         ${siteTile(p, 'lg')}
         <div style="min-width:0">
           <h2 class="${p.domain.length > 15 ? 'long' : ''}">${esc(p.domain).replace(/\./g, '.<wbr>')}</h2>
+          ${accounts.length ? `<div class="head-user">${esc(p.username)}</div>` : ''}
           <div class="sub">${badges.join('') || '<span class="dim">No issues</span>'}</div>
         </div>
         <div class="actions">
@@ -683,9 +710,15 @@ function renderDetail() {
         </div>
       </div>
 
-      ${siblings.length > 1 ? `
-        <div class="banner info">${icon('merge')}<span>${siblings.length} accounts on this site share the same password. Merge them into one entry?</span>
-          <button class="btn btn-sm" data-action="merge-entries" data-id="${p.id}">Merge</button></div>` : ''}
+      ${accounts.length ? `
+        <div class="account-strip"><span class="dim">${accounts.length + 1} accounts on ${esc(siteLabel(p.domain))}</span>
+          ${[p, ...accounts].sort((a, b) => a.username.localeCompare(b.username)).map(a => `<button class="account-chip ${a.id === p.id ? 'on' : ''}" data-action="select-entry" data-id="${a.id}" ${a.id === p.id ? 'aria-current="true"' : ''}>${esc(splitUsernames(a.username)[0] || a.username)}${splitUsernames(a.username).length > 1 ? ` <em>+${splitUsernames(a.username).length - 1}</em>` : ''}</button>`).join('')}
+        </div>` : ''}
+
+      ${suggestMerge ? `
+        <div class="banner info banner-stack">${icon('merge')}<div><b>Same account, different sign-ins?</b>
+          <p>${siblings.length} logins here share a password. Merge them only if they're one account, like its email and phone number: a merged login has a single password.</p>
+          <div class="banner-btns"><button class="btn btn-sm" data-action="merge-entries" data-id="${p.id}">Merge</button><button class="btn btn-sm btn-ghost" data-action="keep-apart" data-id="${p.id}">They're separate accounts</button></div></div></div>` : ''}
 
       ${journeyHtml(p, f)}
 
@@ -693,7 +726,7 @@ function renderDetail() {
         <div class="frow">
           <span class="flabel">Username</span>
           <span class="fvalue">${userRow}</span>
-          <span class="fbtns">${users.length > 1 ? '' : `<button class="icon-btn" data-action="copy-text" data-value="${esc(p.username)}" data-label="Username copied" title="Copy username">${icon('copy')}</button>`}</span>
+          <span class="fbtns">${users.length > 1 ? `<button class="btn btn-sm btn-ghost" data-action="split-entry" data-id="${p.id}" title="Make each username its own login">Split</button>` : `<button class="icon-btn" data-action="copy-text" data-value="${esc(p.username)}" data-label="Username copied" title="Copy username">${icon('copy')}</button>`}</span>
         </div>
         <div class="frow">
           <span class="flabel">Password</span>
@@ -907,7 +940,7 @@ async function mergeEntries(id) {
   const usernames = [...new Set(group.flatMap(g => splitUsernames(g.username)))];
   const ok = await confirmDialog({
     title: `Merge ${group.length} logins?`,
-    message: `They'll become one entry for <strong>${esc(p.domain)}</strong> with the usernames <strong>${esc(usernames.join(', '))}</strong>. AutoFill lets you pick which username to type.`,
+    message: `They'll become one login for <strong>${esc(p.domain)}</strong> with the usernames <strong>${esc(usernames.join(', '))}</strong>, and AutoFill lets you pick which one to type. A merged login has <strong>one password</strong>: only merge sign-ins for the same account. You can split it again later.`,
     confirmText: 'Merge'
   });
   if (!ok) return;
@@ -924,6 +957,53 @@ async function mergeEntries(id) {
     await loadPasswords();
     renderVault();
   } catch (e) { toast(e.message, 'error'); }
+}
+
+// ── Split a login into one per account ──
+// Each username becomes its own login and keeps the current password or one from history, so an
+// account whose password a shared change overwrote gets its own back.
+function openSplitFlow(id) {
+  const p = state.passwords.find(x => x.id === id);
+  if (!p) return;
+  const users = splitUsernames(p.username);
+  if (users.length < 2) return;
+  const history = p.history || [];
+  let show = false;
+  const options = (sel) => [
+    `<option value="current" ${sel === 'current' ? 'selected' : ''}>Current password${show ? ` · ${esc(p.password)}` : `, set ${esc(relativeTime(p.updated_at))}`}</option>`,
+    ...history.map((h, i) => ({ h, i })).reverse().map(({ h, i }) =>
+      `<option value="${i}" ${sel === String(i) ? 'selected' : ''}>Previous password${show ? ` · ${esc(h.password)}` : `, replaced ${esc(relativeTime(h.timestamp))}`}</option>`)
+  ].join('');
+  const rows = (sels) => users.map((u, k) => `
+    <div class="split-row"><span class="split-user">${esc(u)}</span><select class="input" data-k="${k}">${options(sels[k])}</select></div>`).join('');
+
+  const modal = openModal({
+    title: `Split ${siteLabel(p.domain)} into ${users.length} logins`,
+    wide: true,
+    body: `
+      <p>Each username becomes its own login with its own password and rotation clock. Pick the password each account uses now.${history.length ? ' If you changed the password for only one of them, the others are still on the previous one.' : ''}</p>
+      <div class="split-rows" id="sp-rows">${rows(users.map(() => 'current'))}</div>
+      ${history.length ? `<label class="check-row"><input type="checkbox" id="sp-show"> Show passwords</label>` : ''}
+      <div class="form-error" id="sp-error"></div>`,
+    foot: `<button class="btn btn-ghost" data-action="modal-close">Cancel</button><button class="btn btn-primary" id="sp-ok">Split into ${users.length} logins</button>`
+  });
+  const current = () => $$('#sp-rows select', modal).map(s => s.value);
+  $('#sp-show', modal)?.addEventListener('change', (e) => { show = e.target.checked; const sels = current(); $('#sp-rows', modal).innerHTML = rows(sels); });
+  $('#sp-ok', modal).addEventListener('click', async () => {
+    $('#sp-ok', modal).disabled = true;
+    try {
+      const sources = current();
+      await api(`/api/passwords/${p.id}/split`, { method: 'POST', body: { accounts: users.map((u, k) => ({ username: u, source: sources[k] })) } });
+      closeModal();
+      toast(`Split into ${users.length} logins`);
+      state.selectedId = p.id;
+      await loadPasswords();
+      renderVault();
+    } catch (e) {
+      $('#sp-error', modal).textContent = e.message;
+      $('#sp-ok', modal).disabled = false;
+    }
+  });
 }
 
 // ── Entry editor ──
@@ -948,6 +1028,7 @@ async function openEntryEditor(id = null, opts = {}) {
           <div class="field"><label for="e-domain">Website or app</label><input class="input" id="e-domain" placeholder="github.com" value="${esc(p?.domain || opts.domain || '')}" required></div>
           <div class="field"><label for="e-user">Username or email</label><input class="input" id="e-user" placeholder="you@example.com" value="${esc(p?.username || '')}" required></div>
         </div>
+        ${p && splitUsernames(p.username).length > 1 ? `<p class="hint field-hint">${icon('info')}These usernames share one password. If they're separate accounts, split the login instead of changing the password here.</p>` : ''}
         <div class="field">
           <label for="e-pass">Password</label>
           <div class="input-group">
@@ -1076,13 +1157,19 @@ function openChangeFlow(id) {
   const host = normalizeHost(p.domain);
   const isSite = /\.[a-z]{2,}$/i.test(host) && !/\s/.test(p.domain);
   const fresh = () => generatePassword({ length: 20, avoidAmbiguous: true });
+  const users = splitUsernames(p.username);
+  const multi = users.length > 1;
   const step = (n, title, body = '') => `<li><span class="cf-n">${n}</span><div><b>${title}</b>${body}</div></li>`;
 
   const modal = openModal({
-    title: `Change password for ${siteLabel(p.domain)}`,
+    title: `Change password for ${loginName(p)}`,
     wide: true,
     body: `
       <p>Change it on the site first, then save it here. Your current password moves to history, so nothing is lost if the site rejects the change.</p>
+      ${multi ? `<div class="cf-which"><b>Which account are you changing?</b>
+        <div class="cf-choices">${users.map((u, k) => `<label class="radio-row"><input type="radio" name="cf-who" value="${k}"> ${esc(u)}</label>`).join('')}
+        <label class="radio-row"><input type="radio" name="cf-who" value="all"> All of them: they're one account</label></div>
+        <p class="hint">Picking one account splits it into its own login, so the others keep their current password.</p></div>` : ''}
       <ol class="cf-steps">
         ${step(1, 'Open the site\'s change-password page', isSite
           ? `<p>Most sites send <span class="mono">/.well-known/change-password</span> to the right page. If it doesn't, sign in and look in account or security settings.</p>
@@ -1122,12 +1209,22 @@ function openChangeFlow(id) {
     const err = $('#cf-error', modal);
     if (!password) { err.textContent = 'Enter the new password.'; return; }
     if (password === p.password) { err.textContent = 'That\'s the current password. Generate a new one, or type the one you set on the site.'; return; }
+    const who = multi ? $('input[name="cf-who"]:checked', modal)?.value : 'all';
+    if (!who) { err.textContent = 'Pick the account you changed the password for.'; return; }
     $('#cf-save', modal).disabled = true;
     try {
-      await api(`/api/passwords/${p.id}`, { method: 'PUT', body: { domain: p.domain, username: p.username, password, category: p.category || null, note_id: p.note_id || null } });
+      let target = p.id, username = p.username;
+      if (who !== 'all') {
+        // Split the changed account off first; the rest stay together on the current password
+        username = users[Number(who)];
+        const rest = users.filter((_, k) => k !== Number(who)).join(', ');
+        const res = await api(`/api/passwords/${p.id}/split`, { method: 'POST', body: { accounts: [{ username: rest, source: 'current' }, { username, source: 'current' }] } });
+        target = res.ids[username];
+      }
+      await api(`/api/passwords/${target}`, { method: 'PUT', body: { domain: p.domain, username, password, category: p.category || null, note_id: target === p.id ? (p.note_id || null) : null } });
       closeModal();
-      toast(`Password changed for ${siteLabel(p.domain)}`);
-      state.selectedId = p.id;
+      toast(`Password changed for ${who === 'all' ? loginName(p) : `${username} on ${siteLabel(p.domain)}`}`);
+      state.selectedId = target;
       await loadPasswords();
       renderView();
     } catch (e) {
@@ -1854,6 +1951,13 @@ const actions = {
   'bulk-delete': () => bulkDelete(),
   'goto-entry': (el) => { state.vaultFilter = 'all'; state.vaultTag = ''; state.selectedId = Number(el.dataset.id); switchView('vault'); setTimeout(() => $(`#vault-list .entry[data-id="${el.dataset.id}"]`)?.scrollIntoView({ block: 'center' }), 30); },
   'merge-entries': (el) => mergeEntries(Number(el.dataset.id)),
+  'split-entry': (el) => openSplitFlow(Number(el.dataset.id)),
+  'keep-apart': (el) => {
+    const p = state.passwords.find(x => x.id === Number(el.dataset.id));
+    if (p) keepApart(sameSitePasswordSiblings(p));
+    renderDetail();
+    toast("Kept as separate accounts");
+  },
   'vault-filter': (el) => { state.vaultFilter = el.dataset.filter; renderVault(); },
   'vault-filter-go': (el) => { state.vaultFilter = el.dataset.filter; state.vaultTag = ''; switchView('vault'); },
   'side-line': (el) => {
