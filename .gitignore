@@ -38,6 +38,3 @@ desktop/popup_restored.py
 # Rotation dates for Motion (site names; written by database.write_rotation_file)
 rotation.json
 rotation.json.tmp
-
-# Design tooling (Impeccable) state, kept local
-.impeccable/
