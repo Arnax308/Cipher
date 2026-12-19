@@ -77,12 +77,10 @@
       <nav class="nav">
         <button class="nav-item active" data-view="vault"><i data-icon="key"></i><span>Passwords</span></button>
         <button class="nav-item" data-view="notes"><i data-icon="note"></i><span>Secure notes</span></button>
+        <button class="nav-item" data-view="tags"><i data-icon="tag"></i><span>Tags</span></button>
         <button class="nav-item" data-view="generator"><i data-icon="sparkles"></i><span>Generator</span></button>
         <button class="nav-item" data-view="health"><i data-icon="gauge"></i><span>Health</span><em id="nav-count-health" class="alert" title="Logins that need attention"></em></button>
       </nav>
-
-      <div class="side-cap hidden" id="side-cap-lines">Tags</div>
-      <div class="side-lines" id="side-lines"></div>
 
       <div class="sidebar-foot">
         <nav class="nav nav-minor">
@@ -141,6 +139,12 @@
       </section>
 
       <!-- GENERATOR -->
+      <section class="view" id="view-tags">
+        <div class="view-pad">
+          <div id="tags-body"></div>
+        </div>
+      </section>
+
       <section class="view" id="view-generator">
         <div class="view-pad narrow">
           <div class="gen-output card">
@@ -324,11 +328,10 @@
           <div class="settings-group">
             <h2>Tags</h2>
             <div class="card">
-              <div class="tag-add">
-                <input class="input" id="tag-new" placeholder="New tag name" maxlength="40">
-                <button class="btn" data-action="add-tag"><i data-icon="plus"></i>Add</button>
+              <div class="set-row">
+                <div><div class="set-title">Colours, icons, rotation rules and auto-tagging</div><div class="hint">Tags now have their own page.</div></div>
+                <button class="btn" data-action="goto-tags"><i data-icon="tag"></i>Open Tags</button>
               </div>
-              <div class="tag-list" id="tag-list"></div>
             </div>
           </div>
 

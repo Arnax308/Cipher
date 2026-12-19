@@ -82,12 +82,18 @@ def init_db():
         # was checked. NULL = not checked since the password was set.
         "ALTER TABLE passwords ADD COLUMN breach_count INTEGER DEFAULT NULL",
         "ALTER TABLE passwords ADD COLUMN breach_checked_at TEXT DEFAULT NULL",
+        # Several tags per login, as a JSON list. category stays in step as the first (main) tag.
+        "ALTER TABLE passwords ADD COLUMN tags TEXT DEFAULT NULL",
     ]
     for stmt in migrations:
         try:
             cursor.execute(stmt)
         except sqlite3.OperationalError:
             pass
+
+    # Carry single tags over into the tag list
+    for pid, cat in cursor.execute("SELECT id, category FROM passwords WHERE tags IS NULL").fetchall():
+        cursor.execute('UPDATE passwords SET tags = ? WHERE id = ?', (json.dumps([cat] if cat else []), pid))
 
     # Drop dangling note links left behind by deleted notes
     cursor.execute('UPDATE passwords SET note_id = NULL WHERE note_id IS NOT NULL AND note_id NOT IN (SELECT id FROM notes)')
@@ -127,16 +133,65 @@ def get_config(key: str):
 def is_vault_setup() -> bool:
     return get_config('salt') is not None
 
+# ── Tags ──
+def clean_tags(tags) -> list:
+    """Trimmed, de-duplicated (case-insensitively) tag names, in order."""
+    out, seen = [], set()
+    for t in tags or []:
+        t = str(t or '').strip()
+        if t and t.lower() not in seen:
+            seen.add(t.lower())
+            out.append(t)
+    return out
+
+def _tags_from(tags_json, category) -> list:
+    try:
+        tags = json.loads(tags_json) if tags_json else None
+    except ValueError:
+        tags = None
+    if tags is None:
+        tags = [category] if category else []
+    return clean_tags(tags)
+
+def get_tag_meta() -> dict:
+    """Per-tag settings keyed by lower-case name: name, color, icon, description, rotate_days,
+    dont_care, patterns (auto-tag rules)."""
+    try:
+        meta = json.loads(get_config('tag_meta') or '{}')
+        return meta if isinstance(meta, dict) else {}
+    except ValueError:
+        return {}
+
+def save_tag_meta(meta: dict):
+    save_config('tag_meta', json.dumps(meta))
+
+def rotation_rule(tags: list, meta: dict = None):
+    """The tag rule that governs a login's rotation: (days or None, dont_care, tag name or None).
+    "Don't care" on any tag wins; otherwise the strictest (shortest) rotation applies."""
+    meta = get_tag_meta() if meta is None else meta
+    days, by = None, None
+    for t in tags:
+        m = meta.get(t.lower()) or {}
+        if m.get('dont_care'):
+            return None, True, m.get('name') or t
+        d = m.get('rotate_days')
+        if isinstance(d, int) and d > 0 and (days is None or d < days):
+            days, by = d, m.get('name') or t
+    return days, False, by
+
 def write_rotation_file():
     """Rewrite rotation.json from the vault. Never raises: a reminder file must not break saving."""
     try:
         conn = _connect()
-        rows = conn.execute('SELECT id, domain, created_at, updated_at, ttl_days, dont_care FROM passwords').fetchall()
+        rows = conn.execute('SELECT id, domain, created_at, updated_at, ttl_days, dont_care, tags, category FROM passwords').fetchall()
         conn.close()
+        meta = get_tag_meta()
         items = []
-        for pid, domain, created_at, updated_at, ttl_days, dont_care in rows:
-            if dont_care:
-                continue  # marked "don't care": no rotation reminders
+        for pid, domain, created_at, updated_at, ttl_days, dont_care, tags_json, category in rows:
+            rule_days, rule_dont_care, _ = rotation_rule(_tags_from(tags_json, category), meta)
+            if dont_care or rule_dont_care:
+                continue  # marked "don't care", by hand or by a tag rule: no rotation reminders
+            ttl_days = rule_days or ttl_days
             try:
                 changed = datetime.fromisoformat(updated_at or created_at)
             except (TypeError, ValueError):
@@ -156,26 +211,29 @@ def write_rotation_file():
     except Exception:
         pass
 
-def add_password(domain: str, username: str, enc_pass: str, nonce: str, ttl_days: int, strength_score: float, note_id: int = None, history: str = '[]', category: str = None):
+def add_password(domain: str, username: str, enc_pass: str, nonce: str, ttl_days: int, strength_score: float, note_id: int = None, history: str = '[]', category: str = None, tags: list = None):
+    tags = clean_tags(tags if tags is not None else ([category] if category else []))
     conn = _connect()
     cursor = conn.cursor()
     now = datetime.now().isoformat()
     cursor.execute('''
-        INSERT INTO passwords (domain, username, encrypted_password, nonce, created_at, updated_at, ttl_days, strength_score, note_id, history, category)
-        VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
-    ''', (domain, username, enc_pass, nonce, now, now, ttl_days, strength_score, note_id, history, category))
+        INSERT INTO passwords (domain, username, encrypted_password, nonce, created_at, updated_at, ttl_days, strength_score, note_id, history, category, tags)
+        VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+    ''', (domain, username, enc_pass, nonce, now, now, ttl_days, strength_score, note_id, history, tags[0] if tags else None, json.dumps(tags)))
     conn.commit()
     conn.close()
     write_rotation_file()
 
-def update_password(p_id: int, domain: str, username: str, enc_pass: str, nonce: str, ttl_days: int, strength_score: float, note_id: int = None, history: str = '[]', category: str = None, password_changed: bool = True):
+def update_password(p_id: int, domain: str, username: str, enc_pass: str, nonce: str, ttl_days: int, strength_score: float, note_id: int = None, history: str = '[]', category: str = None, password_changed: bool = True, tags: list = None):
+    tags = clean_tags(tags if tags is not None else ([category] if category else []))
+    category = tags[0] if tags else None
     conn = _connect()
     cursor = conn.cursor()
     cursor.execute('''
         UPDATE passwords
-        SET domain = ?, username = ?, encrypted_password = ?, nonce = ?, ttl_days = ?, strength_score = ?, note_id = ?, history = ?, category = ?
+        SET domain = ?, username = ?, encrypted_password = ?, nonce = ?, ttl_days = ?, strength_score = ?, note_id = ?, history = ?, category = ?, tags = ?
         WHERE id = ?
-    ''', (domain, username, enc_pass, nonce, ttl_days, strength_score, note_id, history, category, p_id))
+    ''', (domain, username, enc_pass, nonce, ttl_days, strength_score, note_id, history, category, json.dumps(tags), p_id))
     # updated_at is the rotation clock: only a new password restarts it, not a rename or re-tag.
     # A new password also hasn't been breach-checked yet.
     if password_changed:
@@ -201,12 +259,29 @@ def set_dont_care_many(ids: list, value: bool) -> int:
     write_rotation_file()
     return cur.rowcount
 
-def set_category_many(ids: list, category) -> int:
+def set_tags_many(ids: list, tags: list, mode: str = 'add') -> int:
+    """mode: add (keep existing tags), remove, or replace."""
+    tags = clean_tags(tags)
+    lower = {t.lower() for t in tags}
     conn = _connect()
-    cur = conn.executemany('UPDATE passwords SET category = ? WHERE id = ?', [(category, i) for i in ids])
+    cur = conn.cursor()
+    q = 'SELECT id, tags, category FROM passwords WHERE id IN (%s)' % ','.join('?' * len(ids))
+    changed = 0
+    for pid, tj, cat in cur.execute(q, ids).fetchall():
+        current = _tags_from(tj, cat)
+        if mode == 'replace':
+            new = tags
+        elif mode == 'remove':
+            new = [t for t in current if t.lower() not in lower]
+        else:
+            new = clean_tags(current + tags)
+        if new != current:
+            cur.execute('UPDATE passwords SET tags = ?, category = ? WHERE id = ?', (json.dumps(new), new[0] if new else None, pid))
+            changed += 1
     conn.commit()
     conn.close()
-    return cur.rowcount
+    write_rotation_file()
+    return changed
 
 def delete_passwords(ids: list) -> int:
     conn = _connect()
@@ -237,9 +312,10 @@ def split_password(p_id: int, first: dict, others: list) -> list:
                 (first["username"], first["enc"], first["nonce"], first["ttl"], first["score"], first["history"], first["updated_at"], p_id))
     ids = []
     for o in others:
-        cur.execute('INSERT INTO passwords (domain, username, encrypted_password, nonce, created_at, updated_at, ttl_days, strength_score, note_id, history, category, dont_care) '
-                    'VALUES (?, ?, ?, ?, ?, ?, ?, ?, NULL, ?, ?, ?)',
-                    (o["domain"], o["username"], o["enc"], o["nonce"], o["created_at"], o["updated_at"], o["ttl"], o["score"], o["history"], o["category"], dont_care))
+        tags = clean_tags(o.get("tags") or ([o["category"]] if o.get("category") else []))
+        cur.execute('INSERT INTO passwords (domain, username, encrypted_password, nonce, created_at, updated_at, ttl_days, strength_score, note_id, history, category, dont_care, tags) '
+                    'VALUES (?, ?, ?, ?, ?, ?, ?, ?, NULL, ?, ?, ?, ?)',
+                    (o["domain"], o["username"], o["enc"], o["nonce"], o["created_at"], o["updated_at"], o["ttl"], o["score"], o["history"], tags[0] if tags else None, dont_care, json.dumps(tags)))
         ids.append(cur.lastrowid)
     conn.commit()
     conn.close()
@@ -257,7 +333,7 @@ def delete_password(p_id: int):
 def get_passwords():
     conn = _connect()
     cursor = conn.cursor()
-    cursor.execute('SELECT id, domain, username, encrypted_password, nonce, created_at, updated_at, ttl_days, strength_score, note_id, history, category, dont_care, breach_count, breach_checked_at FROM passwords')
+    cursor.execute('SELECT id, domain, username, encrypted_password, nonce, created_at, updated_at, ttl_days, strength_score, note_id, history, category, dont_care, breach_count, breach_checked_at, tags FROM passwords')
     rows = cursor.fetchall()
     conn.close()
     
@@ -278,7 +354,8 @@ def get_passwords():
             "category": r[11] if len(r) > 11 else None,
             "dont_care": bool(r[12]) if len(r) > 12 else False,
             "breach_count": r[13] if len(r) > 13 else None,
-            "breach_checked_at": r[14] if len(r) > 14 else None
+            "breach_checked_at": r[14] if len(r) > 14 else None,
+            "tags": _tags_from(r[15] if len(r) > 15 else None, r[11])
         })
     return results
 
@@ -311,10 +388,9 @@ def get_categories():
     """Return list of distinct non-null categories from passwords."""
     conn = _connect()
     cursor = conn.cursor()
-    cursor.execute("SELECT DISTINCT category FROM passwords WHERE category IS NOT NULL AND category != '' ORDER BY category")
-    rows = cursor.fetchall()
+    rows = cursor.execute("SELECT tags, category FROM passwords").fetchall()
     conn.close()
-    return [r[0] for r in rows]
+    return sorted(clean_tags(t for tj, cat in rows for t in _tags_from(tj, cat)), key=str.lower)
 
 def rename_category_in_db(old_name: str, new_name: str):
     rename_tag_in_db(old_name, new_name)
@@ -325,7 +401,11 @@ def delete_category_in_db(name: str):
 def rename_tag_in_db(old_name: str, new_name: str):
     conn = _connect()
     cursor = conn.cursor()
-    cursor.execute('UPDATE passwords SET category = ? WHERE lower(category) = lower(?)', (new_name, old_name))
+    for pid, tj, cat in cursor.execute('SELECT id, tags, category FROM passwords').fetchall():
+        current = _tags_from(tj, cat)
+        if any(t.lower() == old_name.lower() for t in current):
+            new = clean_tags([new_name if t.lower() == old_name.lower() else t for t in current])
+            cursor.execute('UPDATE passwords SET tags = ?, category = ? WHERE id = ?', (json.dumps(new), new[0] if new else None, pid))
     cursor.execute('SELECT id, tags FROM notes')
     rows = cursor.fetchall()
     for n_id, tags_json in rows:
@@ -349,7 +429,11 @@ def rename_tag_in_db(old_name: str, new_name: str):
 def delete_tag_in_db(name: str):
     conn = _connect()
     cursor = conn.cursor()
-    cursor.execute('UPDATE passwords SET category = NULL WHERE lower(category) = lower(?)', (name,))
+    for pid, tj, cat in cursor.execute('SELECT id, tags, category FROM passwords').fetchall():
+        current = _tags_from(tj, cat)
+        new = [t for t in current if t.lower() != name.lower()]
+        if new != current:
+            cursor.execute('UPDATE passwords SET tags = ?, category = ? WHERE id = ?', (json.dumps(new), new[0] if new else None, pid))
     cursor.execute('SELECT id, tags FROM notes')
     rows = cursor.fetchall()
     for n_id, tags_json in rows:

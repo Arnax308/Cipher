@@ -55,6 +55,7 @@ async function refresh() {
   const ctxPromise = api('/api/popup/context').catch(() => null).finally(() => { ctxDone = true; });
   try {
     pop.passwords = await api('/api/passwords');
+    setTagMeta(await api('/api/tag-meta').catch(() => []));
   } catch (e) { pop.passwords = []; }
   if (token !== pop.token) return;
 
@@ -134,7 +135,7 @@ function renderResults() {
     : '';
 
   if (q) {
-    const matches = sorted.filter(p => p.domain.toLowerCase().includes(q) || p.username.toLowerCase().includes(q) || (p.category || '').toLowerCase().includes(q));
+    const matches = sorted.filter(p => p.domain.toLowerCase().includes(q) || p.username.toLowerCase().includes(q) || (p.tags || []).some(t => t.toLowerCase().includes(q)));
     pop.rows = expand(matches);
     if (pop.rows.length) {
       html = pop.rows.map(rowHtml).join('');

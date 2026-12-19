@@ -11,6 +11,8 @@ import time
 import datetime
 import base64
 import hashlib
+import re
+from fnmatch import fnmatch
 from concurrent.futures import ThreadPoolExecutor
 import requests
 import database
@@ -114,6 +116,7 @@ class PasswordSaveRequest(BaseModel):
     password: str
     note_id: Optional[int] = None
     category: Optional[str] = None
+    tags: Optional[List[str]] = None  # None: use category, or the auto-tag rules
 
 class PasswordUpdateRequest(BaseModel):
     domain: str
@@ -121,6 +124,7 @@ class PasswordUpdateRequest(BaseModel):
     password: str
     note_id: Optional[int] = None
     category: Optional[str] = None
+    tags: Optional[List[str]] = None  # None: keep the login's tags
 
 class PasswordResponse(BaseModel):
     id: int
@@ -138,6 +142,11 @@ class PasswordResponse(BaseModel):
     dont_care: bool = False
     breach_count: Optional[int] = None
     breach_checked_at: Optional[str] = None
+    tags: List[str] = []
+    # The tag rule that sets this login's rotation, if any (see database.rotation_rule)
+    rule_ttl_days: Optional[int] = None
+    rule_dont_care: bool = False
+    rule_tag: Optional[str] = None
 
 class DontCareRequest(BaseModel):
     dont_care: bool
@@ -153,6 +162,20 @@ class BulkRequest(BaseModel):
     ids: List[int]
     action: str  # tag | dont_care | track | delete
     category: Optional[str] = None
+    tags: Optional[List[str]] = None
+    mode: str = "add"  # for tag: add | remove | replace
+
+class TagMetaRequest(BaseModel):
+    name: str
+    color: Optional[str] = None
+    icon: Optional[str] = None
+    description: Optional[str] = None
+    rotate_days: Optional[int] = None
+    dont_care: bool = False
+    patterns: List[str] = []
+
+class TagMergeRequest(BaseModel):
+    into: str
 
 class NoteSaveRequest(BaseModel):
     title: str
@@ -501,7 +524,7 @@ def save_password(req: PasswordSaveRequest, key: bytes = Depends(require_auth)):
         ttl_days=ttl_days,
         strength_score=score,
         note_id=req.note_id,
-        category=req.category or None
+        tags=_tags_for_new(req.domain, req.tags, req.category)
     )
     database.add_security_log('PASSWORD_CREATE', f'Created credential entry for {req.domain}', 'info')
     notify_update()
@@ -553,7 +576,7 @@ def update_password(item_id: int, req: PasswordUpdateRequest, key: bytes = Depen
         strength_score=score,
         note_id=req.note_id,
         history=json.dumps(history_arr),
-        category=req.category or None,
+        tags=req.tags if req.tags is not None else existing_item.get("tags", []),
         password_changed=old_pt != req.password
     )
     database.add_security_log('PASSWORD_UPDATE', f'Updated credential entry for {req.domain}', 'info')
@@ -585,6 +608,7 @@ def remove_password(item_id: int, key: bytes = Depends(require_auth)):
 def get_all_passwords(key: bytes = Depends(require_auth)):
     rows = database.get_passwords()
     results = []
+    meta = database.get_tag_meta()
     
     now = datetime.datetime.now()
     
@@ -600,9 +624,10 @@ def get_all_passwords(key: bytes = Depends(require_auth)):
         # The rotation clock is updated_at (only a new password restarts it), not created_at
         changed_at = datetime.datetime.fromisoformat(r["updated_at"] or r["created_at"])
         ttl_days = r["ttl_days"] or 90
+        rule_days, rule_dont_care, rule_tag = database.rotation_rule(r.get("tags", []), meta)
 
         age_days = (now - changed_at).days
-        is_decayed = age_days > ttl_days and not r.get("dont_care")
+        is_decayed = age_days > (rule_days or ttl_days) and not r.get("dont_care") and not rule_dont_care
             
         history_plain = []
         if r.get("history") and r["history"] != "[]":
@@ -637,7 +662,11 @@ def get_all_passwords(key: bytes = Depends(require_auth)):
             category=r.get("category"),
             dont_care=bool(r.get("dont_care")),
             breach_count=r.get("breach_count"),
-            breach_checked_at=r.get("breach_checked_at")
+            breach_checked_at=r.get("breach_checked_at"),
+            tags=r.get("tags", []),
+            rule_ttl_days=rule_days,
+            rule_dont_care=rule_dont_care,
+            rule_tag=rule_tag
         ))
     return results
 
@@ -703,7 +732,7 @@ def split_login(item_id: int, req: SplitRequest, key: bytes = Depends(require_au
          "history": json.dumps(first_history[-20:]), "updated_at": first["updated_at"], "password_changed": first["password"] != current_pw},
         [{"domain": row["domain"], "username": b["username"], "enc": b["enc"], "nonce": b["nonce"], "created_at": row["created_at"],
           "updated_at": b["updated_at"], "ttl": b["ttl"], "score": b["score"], "history": json.dumps(b["history"][-20:]),
-          "category": row.get("category")} for b in rest])
+          "category": row.get("category"), "tags": row.get("tags", [])} for b in rest])
     database.add_security_log('PASSWORD_UPDATE', f'Split the {row["domain"]} login into {len(built)} accounts', 'info')
     notify_update()
     return {"ids": {first["username"]: item_id, **{b["username"]: i for b, i in zip(rest, new_ids)}}}
@@ -717,13 +746,15 @@ def bulk_update(req: BulkRequest, key: bytes = Depends(require_auth)):
     n = len(ids)
     what = f"{n} login{'s' if n != 1 else ''}"
     if req.action == "tag":
-        category = (req.category or "").strip() or None
-        database.set_category_many(ids, category)
-        if category:
-            stored = get_stored_tags()
-            if not any(t.lower() == category.lower() for t in stored):
-                save_stored_tags(stored + [category])
-        database.add_security_log('PASSWORD_UPDATE', f'Tagged {what} as {category}' if category else f'Removed the tag from {what}', 'info')
+        tags = database.clean_tags(req.tags if req.tags is not None else ([req.category] if req.category else []))
+        mode = req.mode if req.mode in ("add", "remove", "replace") else "add"
+        if mode != "replace" and not tags:
+            raise HTTPException(status_code=400, detail="Pick a tag.")
+        database.set_tags_many(ids, tags, mode)
+        if mode != "remove":
+            _remember_tags(tags)
+        names = ", ".join(tags)
+        database.add_security_log('PASSWORD_UPDATE', {"add": f'Tagged {what} {names}', "remove": f'Removed {names} from {what}', "replace": f'Set the tags of {what} to {names}' if tags else f'Cleared the tags of {what}'}[mode], 'info')
     elif req.action in ("dont_care", "track"):
         database.set_dont_care_many(ids, req.action == "dont_care")
         database.add_security_log('PASSWORD_UPDATE', f"Marked {what} as don't care" if req.action == "dont_care" else f'Tracked {what} for rotation again', 'info')
@@ -859,7 +890,8 @@ def import_csv(req: ImportRequest, _: bytes = Depends(require_auth)):
                 base64.b64encode(ciphertext).decode('utf-8'),
                 base64.b64encode(nonce).decode('utf-8'),
                 ttl_days=ttl_days,
-                strength_score=score
+                strength_score=score,
+                tags=auto_tags(name)
             )
             imported_count += 1
         except Exception:
@@ -1009,6 +1041,12 @@ def rename_category_or_tag(old_name: str, req: CategoryRenameRequest, _: bytes =
     save_stored_tags(updated_tags)
     
     database.rename_tag_in_db(old_name, new_name)
+    meta = database.get_tag_meta()
+    src = meta.pop(old_name.lower(), None)
+    if src and new_name.lower() not in meta:
+        meta[new_name.lower()] = {**src, "name": new_name}
+    database.save_tag_meta(meta)
+    database.write_rotation_file()
     notify_update()
     return {"message": "Tag renamed successfully"}
 
@@ -1020,8 +1058,136 @@ def delete_category_or_tag(name: str, _: bytes = Depends(require_auth)):
     save_stored_tags(updated_tags)
         
     database.delete_tag_in_db(name)
+    meta = database.get_tag_meta()
+    if meta.pop(name.lower(), None) is not None:
+        database.save_tag_meta(meta)
+    database.write_rotation_file()
     notify_update()
     return {"message": "Tag deleted successfully"}
+
+# ── Tag settings: colour, icon, description, rotation rule, auto-tag patterns ──
+TAG_COLOR_RE = re.compile(r'^#[0-9a-fA-F]{6}$')
+TAG_ICON_RE = re.compile(r'^[a-zA-Z]{1,24}$')
+
+def _remember_tags(tags: List[str]):
+    stored = get_stored_tags()
+    added = [t for t in tags if not any(s.lower() == t.lower() for s in stored)]
+    if added:
+        save_stored_tags(stored + added)
+
+def _pattern_matches(pattern: str, domain: str) -> bool:
+    """"*.edu" style patterns match the whole host; anything else matches part of the site name."""
+    p, d = pattern.strip().lower(), (domain or "").strip().lower()
+    if not p or not d:
+        return False
+    if "*" in p or "?" in p:
+        return fnmatch(d, p) or fnmatch(d, "*." + p.lstrip("*."))
+    return p in d
+
+def auto_tags(domain: str, meta: dict = None) -> List[str]:
+    meta = database.get_tag_meta() if meta is None else meta
+    return [m.get("name") or key for key, m in meta.items() if any(_pattern_matches(p, domain) for p in m.get("patterns") or [])]
+
+def _tags_for_new(domain: str, tags, category) -> List[str]:
+    if tags is not None:
+        chosen = database.clean_tags(tags)
+    elif category:
+        chosen = [category]
+    else:
+        chosen = auto_tags(domain)
+    _remember_tags(chosen)
+    return chosen
+
+def _tag_meta_list() -> list:
+    meta = database.get_tag_meta()
+    names = list(get_stored_tags())
+    for c in database.get_categories():
+        if not any(n.lower() == c.lower() for n in names):
+            names.append(c)
+    counts = {}
+    for r in database.get_passwords():
+        for t in r.get("tags", []):
+            counts[t.lower()] = counts.get(t.lower(), 0) + 1
+    out = []
+    for n in names:
+        m = meta.get(n.lower()) or {}
+        out.append({"name": n, "color": m.get("color"), "icon": m.get("icon"), "description": m.get("description") or "",
+                    "rotate_days": m.get("rotate_days"), "dont_care": bool(m.get("dont_care")), "patterns": m.get("patterns") or [],
+                    "count": counts.get(n.lower(), 0)})
+    return out
+
+@app.get("/api/tag-meta")
+def list_tag_meta(_: bytes = Depends(require_auth)):
+    return _tag_meta_list()
+
+@app.put("/api/tag-meta/{name}")
+def save_tag_settings(name: str, req: TagMetaRequest, _: bytes = Depends(require_auth)):
+    new_name = req.name.strip()
+    if not new_name:
+        raise HTTPException(status_code=400, detail="Tag name cannot be empty")
+    if len(new_name) > 40:
+        raise HTTPException(status_code=400, detail="Keep tag names under 40 characters.")
+    if req.color and not TAG_COLOR_RE.match(req.color):
+        raise HTTPException(status_code=400, detail="Pick a colour from the palette.")
+    if req.icon and not TAG_ICON_RE.match(req.icon):
+        raise HTTPException(status_code=400, detail="Unknown icon.")
+    if req.rotate_days is not None and not (1 <= req.rotate_days <= 3650):
+        raise HTTPException(status_code=400, detail="Rotation must be between 1 day and 10 years.")
+    existing = [t["name"] for t in _tag_meta_list()]
+    if new_name.lower() != name.lower() and any(t.lower() == new_name.lower() for t in existing):
+        raise HTTPException(status_code=409, detail=f"There's already a tag called {new_name}. Use Merge to combine them.")
+
+    meta = database.get_tag_meta()
+    if new_name != name:
+        stored = get_stored_tags()
+        save_stored_tags([new_name if t.lower() == name.lower() else t for t in stored] if any(t.lower() == name.lower() for t in stored) else stored + [new_name])
+        database.rename_tag_in_db(name, new_name)
+        meta.pop(name.lower(), None)
+    else:
+        _remember_tags([new_name])
+    patterns = [p.strip() for p in req.patterns if p and p.strip()][:20]
+    meta[new_name.lower()] = {"name": new_name, "color": req.color, "icon": req.icon, "description": (req.description or "").strip()[:200],
+                              "rotate_days": None if req.dont_care else req.rotate_days, "dont_care": req.dont_care, "patterns": patterns}
+    database.save_tag_meta(meta)
+    database.write_rotation_file()
+    database.add_security_log('SETTINGS_UPDATE', f'Updated the {new_name} tag', 'info')
+    notify_update()
+    return next(t for t in _tag_meta_list() if t["name"].lower() == new_name.lower())
+
+@app.post("/api/tags/{name}/merge")
+def merge_tags(name: str, req: TagMergeRequest, _: bytes = Depends(require_auth)):
+    into = req.into.strip()
+    if not into or into.lower() == name.lower():
+        raise HTTPException(status_code=400, detail="Pick a different tag to merge into.")
+    database.rename_tag_in_db(name, into)
+    save_stored_tags([t for t in get_stored_tags() if t.lower() != name.lower()])
+    _remember_tags([into])
+    meta = database.get_tag_meta()
+    src = meta.pop(name.lower(), None)
+    if src and into.lower() not in meta:
+        # Nothing set on the target yet: it inherits the merged tag's settings
+        meta[into.lower()] = {**src, "name": into}
+    elif src:
+        meta[into.lower()]["patterns"] = list(dict.fromkeys((meta[into.lower()].get("patterns") or []) + (src.get("patterns") or [])))[:20]
+    database.save_tag_meta(meta)
+    database.write_rotation_file()
+    database.add_security_log('SETTINGS_UPDATE', f'Merged the {name} tag into {into}', 'info')
+    notify_update()
+    return {"message": "Tags merged"}
+
+@app.post("/api/tags/apply-rules")
+def apply_tag_rules(_: bytes = Depends(require_auth)):
+    """Add every tag whose auto-tag patterns match a login's site. Never removes a tag."""
+    meta = database.get_tag_meta()
+    changed = 0
+    for r in database.get_passwords():
+        extra = [t for t in auto_tags(r["domain"], meta) if not any(t.lower() == x.lower() for x in r.get("tags", []))]
+        if extra:
+            changed += database.set_tags_many([r["id"]], extra, "add")
+    if changed:
+        database.add_security_log('PASSWORD_UPDATE', f'Auto-tagged {changed} login{"s" if changed != 1 else ""}', 'info')
+        notify_update()
+    return {"updated": changed}
 
 def _ensure_notes_tag(tags: List[str]) -> List[str]:
     res = list(tags)

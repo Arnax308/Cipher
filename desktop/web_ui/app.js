@@ -25,6 +25,7 @@ const state = {
 const VIEWS = {
   vault: { title: 'Passwords', search: 'Search passwords' },
   notes: { title: 'Secure notes', search: 'Search notes' },
+  tags: { title: 'Tags', search: null },
   generator: { title: 'Generator', search: null },
   health: { title: 'Health', search: null },
   activity: { title: 'Activity', search: 'Search activity' },
@@ -202,6 +203,7 @@ async function lockNow() {
 // ════════════════════════ DATA ════════════════════════
 async function loadAll() {
   await Promise.all([loadPasswords(), loadNotes(), loadTags(), loadSettings()]);
+  computeFlags();
 }
 
 async function loadPasswords() {
@@ -218,7 +220,6 @@ async function loadPasswords() {
 function updateNavCounts() {
   const issues = [...state.flags.values()].filter(needsAttention).length;
   $('#nav-count-health').textContent = issues || '';
-  renderSideLines();
 }
 
 async function loadNotes() {
@@ -228,7 +229,37 @@ async function loadNotes() {
 }
 
 async function loadTags() {
-  try { state.tags = await api('/api/tags'); } catch (e) { /* locked */ }
+  try {
+    state.tagMeta = await api('/api/tag-meta');
+    state.tags = state.tagMeta.map(t => t.name);
+    setTagMeta(state.tagMeta);
+  } catch (e) { /* locked */ }
+}
+
+const tagsOf = (p) => p.tags || (p.category ? [p.category] : []);
+const hasTag = (p, t) => tagsOf(p).some(x => x.toLowerCase() === String(t).toLowerCase());
+
+// A tag's look: its icon if it has one, otherwise a dot in its ink
+function tagMark(t) {
+  const i = tagIcon(t);
+  return i ? `<span class="tag-mark" style="--line:${lineColor(t, state.lineTags)}">${icon(i)}</span>` : `<i class="tag-dot" style="--line:${lineColor(t, state.lineTags)}"></i>`;
+}
+function tagPill(t) {
+  return `<span class="line-pill" style="--line:${lineColor(t, state.lineTags)}">${tagIcon(t) ? icon(tagIcon(t)) : '<i></i>'}${esc(t)}</span>`;
+}
+
+// Same matching as the backend's auto-tag rules: "*.edu" matches the host, a word matches part of it
+function patternMatches(pattern, domain) {
+  const pt = String(pattern || '').trim().toLowerCase(), d = String(domain || '').trim().toLowerCase();
+  if (!pt || !d) return false;
+  if (/[*?]/.test(pt)) {
+    const re = (x) => new RegExp('^' + x.replace(/[.+^${}()|[\]\\]/g, '\\$&').replace(/\*/g, '.*').replace(/\?/g, '.') + '$');
+    return re(pt).test(d) || re('*.' + pt.replace(/^[*.]+/, '')).test(d);
+  }
+  return d.includes(pt);
+}
+function autoTagsFor(domain) {
+  return (state.tagMeta || []).filter(t => (t.patterns || []).some(pt => patternMatches(pt, domain))).map(t => t.name);
 }
 
 async function loadSettings() {
@@ -244,18 +275,21 @@ const needsAttention = f => f.breached || f.weak || f.reused || f.expired;
 
 function computeFlags() {
   const byKey = new Map();
-  for (const p of state.passwords) if (p.category && !byKey.has(p.category.toLowerCase())) byKey.set(p.category.toLowerCase(), p.category);
+  for (const p of state.passwords) for (const t of tagsOf(p)) if (!byKey.has(t.toLowerCase())) byKey.set(t.toLowerCase(), t);
+  for (const t of state.tags || []) if (!byKey.has(t.toLowerCase())) byKey.set(t.toLowerCase(), t);
   state.lineTags = [...byKey.values()].sort((a, b) => a.localeCompare(b));
   const counts = new Map();
   for (const p of state.passwords) counts.set(p.password, (counts.get(p.password) || 0) + 1);
   state.flags = new Map(state.passwords.map(p => {
-    const ttl = p.ttl_days || 365;
+    // A tag rule ("Finance rotates every 90 days") overrides the ML lifetime
+    const ttl = p.rule_ttl_days || p.ttl_days || 365;
     const remaining = ttl - daysSince(p.updated_at || p.created_at);
     // "Don't care": kept for the record, never rotated. Reuse still counts: a leak of this site
     // would expose every other site that shares the password.
-    const dontCare = !!p.dont_care;
+    const dontCare = !!p.dont_care || !!p.rule_dont_care;
     return [p.id, {
       dontCare,
+      ruleTag: p.rule_tag || null,
       weak: !dontCare && (p.strength_score ?? 1) < 0.5,
       reused: counts.get(p.password) > 1,
       reuseCount: counts.get(p.password),
@@ -301,6 +335,7 @@ function renderView() {
   const v = state.view;
   if (v === 'vault') renderVault();
   else if (v === 'notes') renderNotes();
+  else if (v === 'tags') renderTags();
   else if (v === 'generator') renderGenerator();
   else if (v === 'health') renderHealth();
   else if (v === 'activity') loadActivity();
@@ -313,6 +348,7 @@ function renderTopbarActions() {
   let html = '';
   if (v === 'vault') html = `<button class="btn btn-primary" data-action="new-entry">${icon('plus')}New login</button>`;
   else if (v === 'notes') html = `<button class="btn btn-primary" data-action="new-note">${icon('plus')}New note</button>`;
+  else if (v === 'tags') html = `<button class="btn btn-primary" data-action="new-tag">${icon('plus')}New tag</button>`;
   else if (v === 'activity') html = `<button class="btn" data-action="refresh-activity">${icon('refresh')}Refresh</button>`;
   host.innerHTML = html;
   $('#view-sub').textContent = '';
@@ -349,9 +385,15 @@ const SERVICE = {
 };
 
 // Overdue logins first, then each tag's line (untagged last); inside a line, soonest due first
+// The tag a login is listed under: the filtered tag while a tag filter is on, otherwise its main tag
+function groupTag(p) {
+  if (state.vaultTag && state.vaultTag !== '__none__') return tagsOf(p).find(t => t.toLowerCase() === state.vaultTag.toLowerCase()) || p.category;
+  return p.category;
+}
 function vaultGroupKey(p) {
   if ((state.flags.get(p.id) || {}).expired) return '0';
-  return p.category ? '1' + p.category.toLowerCase() : '2';
+  const t = groupTag(p);
+  return t ? '1' + t.toLowerCase() : '2';
 }
 function vaultOrder(a, b) {
   const ga = vaultGroupKey(a), gb = vaultGroupKey(b);
@@ -373,8 +415,8 @@ function filteredPasswords() {
   const filter = VAULT_FILTERS.find(f => f[0] === state.vaultFilter) || VAULT_FILTERS[0];
   return state.passwords
     .filter(p => filter[2](state.flags.get(p.id) || {}))
-    .filter(p => !state.vaultTag || (state.vaultTag === '__none__' ? !p.category : (p.category || '').toLowerCase() === state.vaultTag.toLowerCase()))
-    .filter(p => !q || p.domain.toLowerCase().includes(q) || p.username.toLowerCase().includes(q) || (p.category || '').toLowerCase().includes(q))
+    .filter(p => !state.vaultTag || (state.vaultTag === '__none__' ? !tagsOf(p).length : hasTag(p, state.vaultTag)))
+    .filter(p => !q || p.domain.toLowerCase().includes(q) || p.username.toLowerCase().includes(q) || tagsOf(p).some(t => t.toLowerCase().includes(q)))
     .sort(vaultOrder);
 }
 
@@ -385,7 +427,6 @@ function renderVault() {
   $('#view-sub').textContent = !state.passwords.length ? ''
     : [`${state.passwords.length} saved`, overdue && `${overdue} overdue`, soon && `${soon} due soon`].filter(Boolean).join(' · ');
   renderVaultFilters();
-  renderSideLines();
   renderVaultRail();
   const list = $('#vault-list');
   const items = filteredPasswords();
@@ -433,8 +474,11 @@ function renderVault() {
   for (const g of groups) {
     const first = g.items[0];
     const over = g.key === '0';
-    const name = over ? 'Overdue' : first.category || 'No tag';
-    html += `<div class="line-head ${over ? 'overdue' : ''}">${over ? icon('clock') : `<i style="--line:${lineFor(first)}"></i>`}<span>${esc(name)}</span><em>${g.items.length}</em></div>`;
+    const gt = groupTag(first);
+    const name = over ? 'Overdue' : gt || 'No tag';
+    const ink = lineColor(gt, state.lineTags);
+    const mark = over ? icon('clock') : gt && tagIcon(gt) ? `<b class="lh-ico" style="--line:${ink}">${icon(tagIcon(gt))}</b>` : `<i style="--line:${ink}"></i>`;
+    html += `<div class="line-head ${over ? 'overdue' : ''}">${mark}<span>${esc(name)}</span><em>${g.items.length}</em></div>`;
     g.items.forEach((p) => {
       const f = state.flags.get(p.id) || {};
       const picked = state.bulk?.has(p.id);
@@ -472,30 +516,23 @@ function renderVaultFilters() {
   let html = VAULT_FILTERS.filter(([key, , , hidden]) => !hidden || state.vaultFilter === key).map(([key, label]) =>
     `<button class="chip ${state.vaultFilter === key ? 'active' : ''}" data-action="vault-filter" data-filter="${key}">${label}<span class="count">${counts[key]}</span></button>`
   ).join('');
-  if (state.vaultTag) {
-    const name = state.vaultTag === '__none__' ? 'No tag' : state.vaultTag;
-    html += `<button class="chip active" data-action="side-line" data-tag="${esc(state.vaultTag)}" title="Show every tag">${esc(name)}${icon('x')}</button>`;
+  // Tag menu: every tag with how many logins carry it
+  const tags = state.lineTags || [];
+  if (tags.length) {
+    const untagged = state.passwords.filter(p => !tagsOf(p).length).length;
+    const opts = tags.map(t => `<option value="${esc(t)}" ${state.vaultTag.toLowerCase() === t.toLowerCase() ? 'selected' : ''}>${esc(t)} (${state.passwords.filter(p => hasTag(p, t)).length})</option>`).join('')
+      + (untagged ? `<option value="__none__" ${state.vaultTag === '__none__' ? 'selected' : ''}>No tag (${untagged})</option>` : '');
+    const active = !!state.vaultTag;
+    html += `<span class="chip chip-tag ${active ? 'active' : ''}" ${active && state.vaultTag !== '__none__' ? `style="--line:${lineColor(state.vaultTag, tags)}"` : ''}>${active && state.vaultTag !== '__none__' ? tagMark(state.vaultTag) : icon('tag')}<select id="vault-tag-select" aria-label="Filter by tag"><option value="">All tags</option>${opts}</select>${icon('chevronDown')}</span>`;
+    if (active) html += `<button class="chip chip-clear" data-action="clear-vault-tag" title="Show every tag" aria-label="Clear tag filter">${icon('x')}</button>`;
   }
   html += `<button class="chip chip-select ${state.bulk ? 'active' : ''}" data-action="bulk-toggle" title="${state.bulk ? 'Done selecting (Esc)' : 'Select several logins (or Ctrl+click a row)'}">${icon('check')}${state.bulk ? 'Done' : 'Select'}</button>`;
   $('#vault-filters').innerHTML = html;
-}
-
-// Sidebar legend: one line per tag, with how many logins ride it
-function renderSideLines() {
-  const host = $('#side-lines');
-  if (!host) return;
-  const tags = state.lineTags || [];
-  const count = (t) => state.passwords.filter(p => (p.category || '').toLowerCase() === t.toLowerCase()).length;
-  const untagged = state.passwords.filter(p => !p.category).length;
-  let html = tags.map(t => `<button class="side-line ${state.vaultTag.toLowerCase() === t.toLowerCase() ? 'active' : ''}" style="--line:${lineColor(t, tags)}" data-action="side-line" data-tag="${esc(t)}" aria-pressed="${state.vaultTag.toLowerCase() === t.toLowerCase()}"><i></i><span>${esc(t)}</span><em>${count(t)}</em></button>`).join('');
-  if (tags.length && untagged) html += `<button class="side-line ${state.vaultTag === '__none__' ? 'active' : ''}" style="--line:var(--no-line)" data-action="side-line" data-tag="__none__" aria-pressed="${state.vaultTag === '__none__'}"><i></i><span>No tag</span><em>${untagged}</em></button>`;
-  host.innerHTML = html;
-  $('#side-cap-lines').classList.toggle('hidden', !html);
+  $('#vault-tag-select')?.addEventListener('change', (e) => { state.vaultTag = e.target.value; renderVault(); });
 }
 
 // Vault health, averaged over the logins you care about: strength, discounted for reuse and overdue rotation
-function healthScore() {
-  const pws = state.passwords;
+function healthScore(pws = state.passwords) {
   const cared = pws.filter(p => !state.flags.get(p.id)?.dontCare);
   const score = cared.length ? Math.round(cared.reduce((acc, p) => {
     const f = state.flags.get(p.id) || {};
@@ -679,9 +716,8 @@ function renderDetail() {
   const suggestMerge = siblings.length > 1 && !isKeptApart(siblings);
 
   const badges = [];
-  if (f.dontCare) badges.push(`<span class="badge">${icon('moon')}Don't care</span>`);
-  const line = lineFor(p);
-  if (p.category) badges.push(`<span class="line-pill" style="--line:${line}"><i></i>${esc(p.category)}</span>`);
+  if (f.dontCare) badges.push(`<span class="badge" ${p.rule_dont_care && !p.dont_care ? `title="Set by the ${esc(p.rule_tag)} tag"` : ''}>${icon('moon')}Don't care</span>`);
+  for (const t of tagsOf(p)) badges.push(tagPill(t));
   if (f.weak) badges.push(`<span class="badge bad">${icon('alert')}Weak</span>`);
   if (f.breached) badges.push(`<span class="badge bad" title="Seen ${Number(f.breachCount).toLocaleString()} times in known data breaches">${icon('alert')}Breached</span>`);
   if (f.reused) badges.push(`<span class="badge warn">${icon('copy')}Reused ×${f.reuseCount}</span>`);
@@ -703,7 +739,9 @@ function renderDetail() {
         </div>
         <div class="actions">
           ${isSite ? `<button class="icon-btn" data-action="open-site" data-host="${esc(host_)}" title="Open ${esc(host_)}">${icon('external')}</button>` : ''}
-          <button class="icon-btn ${f.dontCare ? 'on' : ''}" data-action="toggle-dont-care" data-id="${p.id}" title="${f.dontCare ? 'Track this login for rotation again' : "Don't care: stop rotation reminders for this login"}" aria-pressed="${f.dontCare}">${icon('moon')}</button>
+          ${p.rule_dont_care && !p.dont_care
+            ? `<button class="icon-btn on" disabled title="Don't care, set by the ${esc(p.rule_tag)} tag. Change it on the Tags page.">${icon('moon')}</button>`
+            : `<button class="icon-btn ${f.dontCare ? 'on' : ''}" data-action="toggle-dont-care" data-id="${p.id}" title="${f.dontCare ? 'Track this login for rotation again' : "Don't care: stop rotation reminders for this login"}" aria-pressed="${f.dontCare}">${icon('moon')}</button>`}
           <button class="icon-btn" data-action="change-password" data-id="${p.id}" title="Change password">${icon('refresh')}</button>
           <button class="btn btn-sm" data-action="edit-entry" data-id="${p.id}">${icon('pencil')}Edit</button>
           <button class="icon-btn danger" data-action="delete-entry" data-id="${p.id}" title="Delete">${icon('trash')}</button>
@@ -742,7 +780,7 @@ function renderDetail() {
             ${meterHtml(p.strength_score ?? 0, strength.tone)}
             <span class="num tone-${strength.tone}">${score}</span>
             <span class="tone-${strength.tone}" style="font-weight:600">${strength.label}</span>
-            <span class="forecast dim">The ML score gives this password ${humanDays(f.ttl)} before rotation</span>
+            <span class="forecast dim">The ML score gives this password ${humanDays(p.ttl_days || 365)} before rotation${p.rule_ttl_days ? `; the ${esc(p.rule_tag)} tag sets ${humanDays(p.rule_ttl_days)}` : ''}</span>
           </span>
           <span></span>
         </div>
@@ -750,7 +788,7 @@ function renderDetail() {
 
       <div class="detail-section">
         <div class="meta-grid">
-          <div class="meta"><span>Rotation</span><strong>${f.dontCare ? `<span class="dim">Not tracked</span>` : `Every ${humanDays(f.ttl)}`}</strong></div>
+          <div class="meta"><span>Rotation</span><strong>${f.dontCare ? `<span class="dim">Not tracked${p.rule_dont_care && !p.dont_care ? ` (${esc(p.rule_tag)} tag)` : ''}</span>` : `Every ${humanDays(f.ttl)}${p.rule_ttl_days ? ` <span class="dim">(${esc(p.rule_tag)} tag)</span>` : ''}`}</strong></div>
           <div class="meta"><span>Last changed</span><strong>${esc(relativeTime(p.updated_at))}</strong></div>
           <div class="meta"><span>Created</span><strong>${esc(shortDate(new Date(p.created_at).getTime()))}</strong></div>
         </div>
@@ -854,28 +892,57 @@ const plural = (n, word) => `${n} ${word}${n === 1 ? '' : 's'}`;
 
 async function bulkTag() {
   await loadTags();
+  const sel = state.passwords.filter(p => state.bulk.has(p.id));
+  let picked = [];
+  let mode = 'add';
   const modal = openModal({
-    title: `Tag ${plural(state.bulk.size, 'login')}`,
+    title: `Tag ${plural(sel.length, 'login')}`,
     body: `
-      <div class="field"><label for="bt-tag">Tag</label>
-        <select class="input" id="bt-tag"><option value="">No tag</option>${state.tags.map(t => `<option value="${esc(t)}">${esc(t)}</option>`).join('')}<option value="__new__">+ New tag…</option></select>
-      </div>
-      <div class="field hidden" id="bt-new-wrap"><label for="bt-new">New tag name</label><input class="input" id="bt-new" maxlength="60" placeholder="e.g. Work"></div>
+      <div class="seg seg-sm" id="bt-mode"><button class="active" data-mode="add">Add tags</button><button data-mode="remove">Remove tags</button></div>
+      <div class="tag-picker" id="bt-tags" style="margin-top:14px"></div>
       <div class="form-error" id="bt-error"></div>`,
-    foot: `<button class="btn btn-ghost" data-action="modal-close">Cancel</button><button class="btn btn-primary" id="bt-ok">Apply</button>`
+    foot: `<button class="btn btn-ghost" data-action="modal-close">Cancel</button><button class="btn btn-primary" id="bt-ok">Add</button>`
   });
-  const sel = $('#bt-tag', modal);
-  sel.addEventListener('change', () => {
-    $('#bt-new-wrap', modal).classList.toggle('hidden', sel.value !== '__new__');
-    if (sel.value === '__new__') $('#bt-new', modal).focus();
+  const draw = () => {
+    // Removing only offers tags the selection actually has
+    const pool = mode === 'remove' ? [...new Set(sel.flatMap(tagsOf))] : [...new Set([...state.tags, ...picked])];
+    picked = picked.filter(t => pool.some(x => x.toLowerCase() === t.toLowerCase()));
+    $('#bt-tags', modal).innerHTML = (pool.length ? tagPickerHtml(pool, picked) : '<span class="hint">These logins have no tags.</span>') + (mode === 'add' ? `<button type="button" class="tag-opt add" id="bt-new">${icon('plus')}New tag</button>` : '');
+    $('#bt-ok', modal).textContent = mode === 'add' ? 'Add' : 'Remove';
+  };
+  draw();
+  $('#bt-mode', modal).addEventListener('click', (e) => {
+    const b = e.target.closest('button');
+    if (!b) return;
+    mode = b.dataset.mode;
+    $$('#bt-mode button', modal).forEach(x => x.classList.toggle('active', x === b));
+    draw();
+  });
+  $('#bt-tags', modal).addEventListener('click', async (e) => {
+    const b = e.target.closest('.tag-opt');
+    if (!b) return;
+    if (b.id === 'bt-new') {
+      const name = await promptDialog({ title: 'New tag', label: 'Tag name', placeholder: 'e.g. Work', confirmText: 'Create', stack: true });
+      if (name && !picked.some(t => t.toLowerCase() === name.toLowerCase())) picked.push(name.trim());
+    } else {
+      const t = b.dataset.tag;
+      picked = picked.some(x => x.toLowerCase() === t.toLowerCase()) ? picked.filter(x => x.toLowerCase() !== t.toLowerCase()) : [...picked, t];
+    }
+    draw();
   });
   $('#bt-ok', modal).addEventListener('click', async () => {
-    const category = sel.value === '__new__' ? $('#bt-new', modal).value.trim() : sel.value;
-    if (sel.value === '__new__' && !category) { $('#bt-error', modal).textContent = 'Enter a name for the new tag.'; return; }
+    if (!picked.length) { $('#bt-error', modal).textContent = 'Pick at least one tag.'; return; }
     closeModal();
-    await bulkRun('tag', { category }, n => category ? `Tagged ${plural(n, 'login')} as ${category}` : `Removed the tag from ${plural(n, 'login')}`);
+    const names = picked.join(', ');
+    await bulkRun('tag', { tags: picked, mode }, n => mode === 'add' ? `Tagged ${plural(n, 'login')} ${names}` : `Removed ${names} from ${plural(n, 'login')}`);
   });
-  setTimeout(() => sel.focus(), 30);
+}
+
+// Toggle chips for picking tags; picked ones come first, in the order picked
+function tagPickerHtml(all, picked) {
+  const on = (t) => picked.some(x => x.toLowerCase() === t.toLowerCase());
+  const order = [...picked, ...all.filter(t => !on(t)).sort((a, b) => a.localeCompare(b))];
+  return order.map(t => `<button type="button" class="tag-opt ${on(t) ? 'on' : ''}" data-tag="${esc(t)}" aria-pressed="${on(t)}" style="--line:${lineColor(t, state.lineTags)}">${tagIcon(t) ? icon(tagIcon(t)) : '<i></i>'}${esc(t)}${on(t) ? icon('check') : ''}</button>`).join('');
 }
 
 async function bulkDontCare() {
@@ -950,7 +1017,7 @@ async function mergeEntries(id) {
     for (const r of rest) await api(`/api/passwords/${r.id}`, { method: 'DELETE' });
     await api(`/api/passwords/${primary.id}`, {
       method: 'PUT',
-      body: { domain: primary.domain, username: usernames.join(', '), password: primary.password, note_id: primary.note_id, category: primary.category || group.find(g => g.category)?.category || null }
+      body: { domain: primary.domain, username: usernames.join(', '), password: primary.password, note_id: primary.note_id, tags: [...new Set(group.flatMap(tagsOf))] }
     });
     toast(`Merged into one entry`);
     state.selectedId = primary.id;
@@ -1016,7 +1083,8 @@ function cleanDomainInput(value) {
 async function openEntryEditor(id = null, opts = {}) {
   const p = id ? state.passwords.find(x => x.id === id) : null;
   await Promise.all([loadTags(), loadNotes()]);
-  const tags = [...new Set([...state.tags, ...(p?.category ? [p.category] : [])])];
+  let picked = p ? [...tagsOf(p)] : autoTagsFor(opts.domain || '');
+  let touched = !!p;
   const linked = p?.note_id ? state.notes.find(n => n.id === p.note_id) : null;
 
   const modal = openModal({
@@ -1038,10 +1106,10 @@ async function openEntryEditor(id = null, opts = {}) {
           </div>
           <div class="pw-strength"><div class="meter" id="e-meter"><i></i><i></i><i></i><i></i></div><span id="e-strength"></span></div>
         </div>
-        <div class="row-2" style="margin-top:14px">
-          <div class="field"><label for="e-tag">Tag</label>
-            <select class="input" id="e-tag"><option value="">No tag</option>${tags.map(t => `<option value="${esc(t)}" ${p?.category === t ? 'selected' : ''}>${esc(t)}</option>`).join('')}<option value="__new__">+ New tag…</option></select>
-          </div>
+        <div class="field" style="margin-top:14px"><label>Tags <span class="dim" id="e-tags-hint"></span></label>
+          <div class="tag-picker" id="e-tags"></div>
+        </div>
+        <div class="row-2">
           <div class="field"><label for="e-note-link">Linked note</label>
             <select class="input" id="e-note-link"><option value="">New note (if text below)</option>${state.notes.map(n => `<option value="${n.id}" ${linked?.id === n.id ? 'selected' : ''}>${esc(n.title)}</option>`).join('')}</select>
           </div>
@@ -1077,20 +1145,32 @@ async function openEntryEditor(id = null, opts = {}) {
     $('#e-reveal', modal).innerHTML = icon('eyeOff');
     updateMeter();
   });
-  $('#e-tag', modal).addEventListener('change', async (ev) => {
-    if (ev.target.value !== '__new__') return;
-    const name = await promptDialog({ title: 'New tag', label: 'Tag name', placeholder: 'e.g. Work', confirmText: 'Create', stack: true });
-    if (!name) { ev.target.value = p?.category || ''; return; }
-    try {
-      await api('/api/tags', { method: 'POST', body: { name } });
-      const opt = document.createElement('option');
-      opt.value = name;
-      opt.textContent = name;
-      ev.target.insertBefore(opt, ev.target.lastElementChild);
-      ev.target.value = name;
-      loadTags();
-    } catch (e) { toast(e.message, 'error'); ev.target.value = ''; }
+  const drawTags = () => {
+    const all = [...new Set([...state.tags, ...picked])];
+    $('#e-tags', modal).innerHTML = tagPickerHtml(all, picked) + `<button type="button" class="tag-opt add" id="e-tag-new">${icon('plus')}New tag</button>`;
+    $('#e-tags-hint', modal).textContent = picked.length > 1 ? `· ${picked[0]} sets the colour and group` : !touched && picked.length ? '· picked by auto-tag rules' : '';
+  };
+  drawTags();
+  $('#e-tags', modal).addEventListener('click', async (ev) => {
+    const b = ev.target.closest('.tag-opt');
+    if (!b) return;
+    touched = true;
+    if (b.id === 'e-tag-new') {
+      const name = await promptDialog({ title: 'New tag', label: 'Tag name', placeholder: 'e.g. Work', confirmText: 'Create', stack: true });
+      if (!name) return;
+      try {
+        await api('/api/tags', { method: 'POST', body: { name } });
+        await loadTags();
+        if (!picked.some(t => t.toLowerCase() === name.toLowerCase())) picked.push(name);
+      } catch (e) { toast(e.message, 'error'); }
+    } else {
+      const t = b.dataset.tag;
+      picked = picked.some(x => x.toLowerCase() === t.toLowerCase()) ? picked.filter(x => x.toLowerCase() !== t.toLowerCase()) : [...picked, t];
+    }
+    drawTags();
   });
+  // New logins: suggest tags from the auto-tag rules until you pick your own
+  if (!p) $('#e-domain', modal).addEventListener('input', () => { if (!touched) { picked = autoTagsFor(cleanDomainInput($('#e-domain', modal).value)); drawTags(); } });
   $('#e-note-link', modal).addEventListener('change', (ev) => {
     const n = state.notes.find(x => x.id === Number(ev.target.value));
     $('#e-note', modal).value = n ? n.content : '';
@@ -1100,7 +1180,6 @@ async function openEntryEditor(id = null, opts = {}) {
     const domain = cleanDomainInput($('#e-domain', modal).value);
     const username = $('#e-user', modal).value.trim();
     const password = pass.value;
-    const category = $('#e-tag', modal).value === '__new__' ? '' : $('#e-tag', modal).value;
     const noteText = $('#e-note', modal).value;
     let noteId = Number($('#e-note-link', modal).value) || null;
     const err = $('#e-error', modal);
@@ -1114,9 +1193,9 @@ async function openEntryEditor(id = null, opts = {}) {
           await api(`/api/notes/${noteId}`, { method: 'PUT', body: { title: n.title, content: noteText, tags: n.tags, is_hidden: n.is_hidden } });
         }
       } else if (noteText.trim()) {
-        noteId = await createNoteUnique(`${domain} — ${username}`, noteText, category ? [category] : []);
+        noteId = await createNoteUnique(`${domain} — ${username}`, noteText, picked.slice(0, 1));
       }
-      const body = { domain, username, password, category: category || null, note_id: noteId };
+      const body = { domain, username, password, tags: picked, note_id: noteId };
       if (p) await api(`/api/passwords/${p.id}`, { method: 'PUT', body });
       else await api('/api/passwords', { method: 'POST', body });
       closeModal();
@@ -1530,6 +1609,246 @@ async function runBreachCheck() {
   }
 }
 
+// ════════════════════════ TAGS ════════════════════════
+// One card per tag: its look, what it holds, how healthy that is, and the rules it carries
+function tagRuleChips(t) {
+  const chips = [];
+  if (t.dont_care) chips.push(`<span class="rule-chip">${icon('moon')}Don't care</span>`);
+  else if (t.rotate_days) chips.push(`<span class="rule-chip">${icon('refresh')}Rotate every ${humanDays(t.rotate_days)}</span>`);
+  if ((t.patterns || []).length) chips.push(`<span class="rule-chip" title="${esc(t.patterns.join(', '))}">${icon('zap')}Auto: ${esc(t.patterns.slice(0, 3).join(', '))}${t.patterns.length > 3 ? ` +${t.patterns.length - 3}` : ''}</span>`);
+  return chips.join('');
+}
+
+async function renderTags() {
+  await loadTags();
+  computeFlags();
+  const host = $('#tags-body');
+  const list = state.tagMeta || [];
+  const untagged = state.passwords.filter(p => !tagsOf(p).length);
+  const tagged = state.passwords.length - untagged.length;
+  const ruleCount = list.filter(t => (t.patterns || []).length).length;
+  $('#view-sub').textContent = list.length ? `${plural(list.length, 'tag')} · ${tagged} of ${state.passwords.length} logins tagged` : '';
+
+  if (!list.length) {
+    host.innerHTML = `<div class="empty"><div class="empty-icon">${icon('tag')}</div><h3>No tags yet</h3><p>Tags group logins, give them a colour and icon, and can set how often they rotate.</p><div class="row"><button class="btn btn-primary" data-action="new-tag">${icon('plus')}New tag</button></div></div>`;
+    return;
+  }
+
+  // Tags in use first, most logins first; tags nothing uses yet go in a compact row below
+  const countOf = (t) => state.passwords.filter(p => hasTag(p, t.name)).length;
+  const used = list.filter(t => countOf(t)).sort((a, b) => countOf(b) - countOf(a));
+  const unused = list.filter(t => !countOf(t));
+  const card = (t) => {
+    const pws = state.passwords.filter(p => hasTag(p, t.name));
+    const h = healthScore(pws);
+    const rated = pws.length > h.dontCareCount;  // a tag of only "don't care" logins has no score
+    const color = lineColor(t.name, state.lineTags);
+    return `
+      <article class="tag-card" style="--line:${color}">
+        <button class="tag-card-main" data-action="edit-tag" data-tag="${esc(t.name)}" title="Edit ${esc(t.name)}">
+          <span class="tag-badge">${icon(tagIcon(t.name) || 'tag')}</span>
+          <span class="tag-card-text"><b>${esc(t.name)}</b><span>${t.description ? esc(t.description) : `<span class="dim">No description</span>`}</span></span>
+          <span class="tag-edit">${icon('pencil')}</span>
+        </button>
+        <div class="tag-stats">
+          <div><b>${pws.length}</b><span>login${pws.length === 1 ? '' : 's'}</span></div>
+          <div ${!rated && pws.length ? `title="Every login here is don't care"` : ''}><b class="${rated ? 'tone-' + h.tone : 'dim'}">${rated ? h.score : '–'}</b><span>health</span></div>
+          <div><b class="${h.issues ? 'tone-bad' : 'dim'}">${h.issues}</b><span>need attention</span></div>
+        </div>
+        <div class="tag-rules">${tagRuleChips(t) || '<span class="dim">ML lifetime · no auto-tag rule</span>'}</div>
+        ${pws.length ? `<button class="btn btn-sm btn-ghost tag-open" data-action="tag-view" data-tag="${esc(t.name)}">View logins${icon('chevronRight')}</button>` : ''}
+      </article>`;
+  };
+
+  host.innerHTML = `
+    ${ruleCount ? `<div class="tags-bar"><span>${icon('zap')}${plural(ruleCount, 'tag')} with auto-tag rules. New and imported logins are tagged as they're saved.</span><button class="btn btn-sm" data-action="apply-tag-rules">Apply to existing logins</button></div>` : ''}
+    <div class="tag-grid">
+      ${used.map(card).join('')}
+      ${untagged.length ? `
+        <article class="tag-card untagged">
+          <div class="tag-card-main static"><span class="tag-badge">${icon('tag')}</span><span class="tag-card-text"><b>No tag</b><span class="dim">Logins without any tag</span></span></div>
+          <div class="tag-stats"><div><b>${untagged.length}</b><span>login${untagged.length === 1 ? '' : 's'}</span></div></div>
+          <button class="btn btn-sm btn-ghost tag-open" data-action="tag-view" data-tag="__none__">View logins${icon('chevronRight')}</button>
+        </article>` : ''}
+    </div>
+    ${unused.length ? `
+      <div class="tags-unused"><h3>Not used yet</h3>
+        <div class="tag-picker">${unused.map(t => `<button class="tag-opt" data-action="edit-tag" data-tag="${esc(t.name)}" style="--line:${lineColor(t.name, state.lineTags)}" title="Edit ${esc(t.name)}">${tagIcon(t.name) ? icon(tagIcon(t.name)) : '<i></i>'}${esc(t.name)}${tagRuleChips(t) ? `<span class="dim">· ${t.dont_care ? "don't care" : t.rotate_days ? humanDays(t.rotate_days) : ''}${(t.patterns || []).length ? (t.dont_care || t.rotate_days ? ', ' : '') + 'auto' : ''}</span>` : ''}</button>`).join('')}</div>
+      </div>` : ''}`;
+}
+
+async function applyTagRules() {
+  try {
+    const res = await api('/api/tags/apply-rules', { method: 'POST' });
+    await loadPasswords();
+    toast(res.updated ? `Auto-tagged ${plural(res.updated, 'login')}` : 'Every matching login already has its tags', res.updated ? undefined : 'info');
+    renderView();
+  } catch (e) { toast(e.message, 'error'); }
+}
+
+// Tag editor: name, colour, icon, description, rotation rule, auto-tag patterns; merge and delete
+function openTagEditor(name) {
+  const t = name ? (state.tagMeta || []).find(x => x.name.toLowerCase() === name.toLowerCase()) : null;
+  const v = {
+    name: t?.name || '', color: t?.color || '', icon: t?.icon || '', description: t?.description || '',
+    rule: t?.dont_care ? 'dontcare' : t?.rotate_days ? 'days' : 'ml', days: t?.rotate_days || 90, patterns: (t?.patterns || []).join(', ')
+  };
+  const autoColor = t ? (() => { const keep = TAG_META[t.name.toLowerCase()]; delete TAG_META[t.name.toLowerCase()]; const c = lineColor(t.name, state.lineTags); if (keep) TAG_META[t.name.toLowerCase()] = keep; return c; })() : LINE_INKS[(state.lineTags || []).length % LINE_INKS.length];
+  const others = (state.tagMeta || []).filter(x => !t || x.name.toLowerCase() !== t.name.toLowerCase());
+  const DAY_PRESETS = [30, 60, 90, 180, 365];
+
+  const modal = openModal({
+    title: t ? `Edit ${t.name}` : 'New tag',
+    wide: true,
+    body: `
+      <div class="tag-preview" id="tg-preview"></div>
+      <div class="row-2">
+        <div class="field"><label for="tg-name">Name</label><input class="input" id="tg-name" maxlength="40" placeholder="e.g. Finance" value="${esc(v.name)}"></div>
+        <div class="field"><label for="tg-desc">Description</label><input class="input" id="tg-desc" maxlength="200" placeholder="What belongs here" value="${esc(v.description)}"></div>
+      </div>
+      <div class="field"><label>Colour</label>
+        <div class="swatches tag-swatches" id="tg-colors">
+          <button type="button" class="swatch auto ${!v.color ? 'active' : ''}" data-color="" style="--sw:${autoColor}" title="Automatic"><span>A</span></button>
+          ${TAG_COLORS.map(c => `<button type="button" class="swatch ${v.color.toLowerCase() === c ? 'active' : ''}" data-color="${c}" style="--sw:${c}" title="${c}"></button>`).join('')}
+        </div>
+      </div>
+      <div class="field"><label>Icon</label>
+        <div class="icon-grid" id="tg-icons">
+          <button type="button" class="icon-opt ${!v.icon ? 'active' : ''}" data-icon="" title="Dot"><i class="tag-dot"></i></button>
+          ${TAG_ICONS.map(i => `<button type="button" class="icon-opt ${v.icon === i ? 'active' : ''}" data-icon="${i}" title="${i}">${icon(i)}</button>`).join('')}
+        </div>
+      </div>
+      <div class="field"><label>Rotation</label>
+        <div class="seg seg-sm" id="tg-rule">
+          <button type="button" data-rule="ml" class="${v.rule === 'ml' ? 'active' : ''}">ML lifetime</button>
+          <button type="button" data-rule="days" class="${v.rule === 'days' ? 'active' : ''}">Fixed schedule</button>
+          <button type="button" data-rule="dontcare" class="${v.rule === 'dontcare' ? 'active' : ''}">Don't care</button>
+        </div>
+        <div class="rule-days ${v.rule === 'days' ? '' : 'hidden'}" id="tg-days-wrap">
+          <span>Rotate every</span>
+          <input class="input" id="tg-days" type="number" min="1" max="3650" value="${v.days}">
+          <span>days</span>
+          <span class="rule-presets">${DAY_PRESETS.map(d => `<button type="button" class="chip" data-days="${d}">${humanDays(d)}</button>`).join('')}</span>
+        </div>
+        <p class="hint" id="tg-rule-hint"></p>
+      </div>
+      <div class="field"><label for="tg-patterns">Auto-tag</label>
+        <input class="input" id="tg-patterns" placeholder="e.g. bank, paypal, *.edu" value="${esc(v.patterns)}">
+        <p class="hint">New and imported logins whose site contains one of these words, or matches a pattern like <span class="mono">*.edu</span>, get this tag. Separate with commas.</p>
+        <div id="tg-matches"></div>
+      </div>
+      ${t ? `
+        <div class="tag-danger">
+          ${others.length ? `<div class="tag-merge"><span>Merge into</span><select class="input" id="tg-merge-into">${others.map(o => `<option value="${esc(o.name)}">${esc(o.name)}</option>`).join('')}</select><button type="button" class="btn btn-sm" id="tg-merge">${icon('merge')}Merge</button></div>` : ''}
+          <button type="button" class="btn btn-sm btn-danger" id="tg-delete">${icon('trash')}Delete tag</button>
+        </div>` : ''}
+      <div class="form-error" id="tg-error"></div>`,
+    foot: `<button class="btn btn-ghost" data-action="modal-close">Cancel</button><button class="btn btn-primary" id="tg-save">${t ? 'Save tag' : 'Create tag'}</button>`
+  });
+
+  const patterns = () => $('#tg-patterns', modal).value.split(',').map(x => x.trim()).filter(Boolean);
+  const matching = () => {
+    const ps = patterns();
+    const nm = $('#tg-name', modal).value.trim() || v.name;
+    return ps.length ? state.passwords.filter(p => ps.some(pt => patternMatches(pt, p.domain)) && !hasTag(p, nm)) : [];
+  };
+  const draw = () => {
+    const nm = $('#tg-name', modal).value.trim() || 'New tag';
+    const color = v.color || autoColor;
+    $('#tg-preview', modal).innerHTML = `<span class="line-pill" style="--line:${color}">${v.icon ? icon(v.icon) : '<i></i>'}${esc(nm)}</span><span class="line-head-demo" style="--line:${color}">${v.icon ? `<b class="lh-ico">${icon(v.icon)}</b>` : '<i></i>'}<span>${esc(nm)}</span></span>`;
+    $('#tg-days-wrap', modal).classList.toggle('hidden', v.rule !== 'days');
+    $('#tg-rule-hint', modal).textContent = v.rule === 'ml' ? 'Each login rotates on the lifetime its ML strength score gives it.'
+      : v.rule === 'days' ? 'Overrides the ML lifetime for these logins. A login with several tags follows the shortest schedule.'
+      : 'No rotation reminders for these logins. Reuse, weak and breach checks still apply.';
+    const m = matching();
+    $('#tg-matches', modal).innerHTML = m.length
+      ? `<label class="check-row tag-apply"><input type="checkbox" id="tg-apply" checked> Also tag ${plural(m.length, 'existing login')} now: <span class="dim">${esc(m.slice(0, 4).map(p => p.domain).join(', '))}${m.length > 4 ? ` and ${m.length - 4} more` : ''}</span></label>` : '';
+  };
+  draw();
+
+  $('#tg-name', modal).addEventListener('input', draw);
+  $('#tg-patterns', modal).addEventListener('input', draw);
+  $('#tg-colors', modal).addEventListener('click', (e) => {
+    const b = e.target.closest('.swatch'); if (!b) return;
+    v.color = b.dataset.color;
+    $$('#tg-colors .swatch', modal).forEach(x => x.classList.toggle('active', x === b));
+    draw();
+  });
+  $('#tg-icons', modal).addEventListener('click', (e) => {
+    const b = e.target.closest('.icon-opt'); if (!b) return;
+    v.icon = b.dataset.icon;
+    $$('#tg-icons .icon-opt', modal).forEach(x => x.classList.toggle('active', x === b));
+    draw();
+  });
+  $('#tg-rule', modal).addEventListener('click', (e) => {
+    const b = e.target.closest('button'); if (!b) return;
+    v.rule = b.dataset.rule;
+    $$('#tg-rule button', modal).forEach(x => x.classList.toggle('active', x === b));
+    draw();
+  });
+  $('#tg-days-wrap', modal).addEventListener('click', (e) => {
+    const b = e.target.closest('[data-days]'); if (!b) return;
+    $('#tg-days', modal).value = b.dataset.days;
+  });
+
+  $('#tg-save', modal).addEventListener('click', async () => {
+    const err = $('#tg-error', modal);
+    const newName = $('#tg-name', modal).value.trim();
+    const days = Number($('#tg-days', modal).value);
+    if (!newName) { err.textContent = 'Give the tag a name.'; return; }
+    if (!t && (state.tagMeta || []).some(x => x.name.toLowerCase() === newName.toLowerCase())) { err.textContent = `There's already a tag called ${newName}.`; return; }
+    if (v.rule === 'days' && !(days >= 1 && days <= 3650)) { err.textContent = 'Pick a schedule between 1 day and 10 years.'; return; }
+    const apply = $('#tg-apply', modal)?.checked;
+    $('#tg-save', modal).disabled = true;
+    try {
+      await api(`/api/tag-meta/${encodeURIComponent(t ? t.name : newName)}`, { method: 'PUT', body: {
+        name: newName, color: v.color || null, icon: v.icon || null, description: $('#tg-desc', modal).value.trim(),
+        rotate_days: v.rule === 'days' ? Math.round(days) : null, dont_care: v.rule === 'dontcare', patterns: patterns()
+      } });
+      let tagged = 0;
+      if (apply) tagged = (await api('/api/tags/apply-rules', { method: 'POST' })).updated;
+      if (t && state.vaultTag.toLowerCase() === t.name.toLowerCase()) state.vaultTag = newName;
+      closeModal();
+      await Promise.all([loadTags(), loadPasswords(), loadNotes()]);
+      toast(`${t ? 'Saved' : 'Created'} ${newName}${tagged ? ` and tagged ${plural(tagged, 'login')}` : ''}`);
+      renderView();
+    } catch (e) {
+      err.textContent = e.message;
+      $('#tg-save', modal).disabled = false;
+    }
+  });
+
+  $('#tg-merge', modal)?.addEventListener('click', async () => {
+    const into = $('#tg-merge-into', modal).value;
+    const n = state.passwords.filter(p => hasTag(p, t.name)).length;
+    closeModal();
+    const ok = await confirmDialog({ title: `Merge ${esc(t.name)} into ${esc(into)}?`, message: `${plural(n, 'login')} tagged <strong>${esc(t.name)}</strong> will be tagged <strong>${esc(into)}</strong> instead, and ${esc(t.name)} goes away. Its auto-tag words move to ${esc(into)}.`, confirmText: 'Merge' });
+    if (!ok) return;
+    try {
+      await api(`/api/tags/${encodeURIComponent(t.name)}/merge`, { method: 'POST', body: { into } });
+      if (state.vaultTag.toLowerCase() === t.name.toLowerCase()) state.vaultTag = into;
+      await Promise.all([loadTags(), loadPasswords(), loadNotes()]);
+      toast(`Merged ${t.name} into ${into}`);
+      renderView();
+    } catch (e) { toast(e.message, 'error'); }
+  });
+
+  $('#tg-delete', modal)?.addEventListener('click', async () => {
+    const n = state.passwords.filter(p => hasTag(p, t.name)).length;
+    closeModal();
+    const ok = await confirmDialog({ title: `Delete ${esc(t.name)}?`, message: `The tag comes off ${plural(n, 'login')} and any notes, along with its colour, icon and rules. The logins themselves are kept.`, confirmText: 'Delete tag', danger: true });
+    if (!ok) return;
+    try {
+      await api(`/api/tags/${encodeURIComponent(t.name)}`, { method: 'DELETE' });
+      if (state.vaultTag.toLowerCase() === t.name.toLowerCase()) state.vaultTag = '';
+      await Promise.all([loadTags(), loadPasswords(), loadNotes()]);
+      toast(`Deleted ${t.name}`);
+      renderView();
+    } catch (e) { toast(e.message, 'error'); }
+  });
+  setTimeout(() => $('#tg-name', modal).focus(), 30);
+}
+
 // ════════════════════════ ACTIVITY ════════════════════════
 const LOG_FILTERS = [['all', 'All'], ['info', 'Info'], ['warn', 'Warnings'], ['danger', 'Critical']];
 
@@ -1582,17 +1901,6 @@ async function renderSettings() {
     `<button class="swatch ${k === accent ? 'active' : ''}" style="--sw:${a.hex}" data-action="set-accent" data-accent="${k}" title="${a.label}"></button>`).join('');
 
   renderHotkey();
-  renderTagList();
-}
-
-function renderTagList() {
-  const counts = new Map();
-  for (const p of state.passwords) if (p.category) counts.set(p.category.toLowerCase(), (counts.get(p.category.toLowerCase()) || 0) + 1);
-  $('#tag-list').innerHTML = state.tags.length ? state.tags.map(t => `
-    <span class="tag-pill" style="--line:${lineColor(t, state.lineTags)}">${esc(t)}<span class="dim" style="font-size:11.5px;margin:0 2px 0 4px">${counts.get(t.toLowerCase()) || 0}</span>
-      <button class="icon-btn" data-action="rename-tag" data-tag="${esc(t)}" title="Rename">${icon('pencil')}</button>
-      <button class="icon-btn danger" data-action="delete-tag" data-tag="${esc(t)}" title="Delete">${icon('x')}</button>
-    </span>`).join('') : '<span class="hint">No tags yet.</span>';
 }
 
 async function saveSetting(body, message = 'Settings saved') {
@@ -1960,12 +2268,13 @@ const actions = {
   },
   'vault-filter': (el) => { state.vaultFilter = el.dataset.filter; renderVault(); },
   'vault-filter-go': (el) => { state.vaultFilter = el.dataset.filter; state.vaultTag = ''; switchView('vault'); },
-  'side-line': (el) => {
-    const t = el.dataset.tag;
-    state.vaultTag = state.vaultTag.toLowerCase() === t.toLowerCase() ? '' : t;
-    if (state.view !== 'vault') switchView('vault'); else renderVault();
-  },
   'goto-health': () => switchView('health'),
+  'goto-tags': () => switchView('tags'),
+  'clear-vault-tag': () => { state.vaultTag = ''; renderVault(); },
+  'tag-view': (el) => { state.vaultTag = el.dataset.tag; state.vaultFilter = 'all'; switchView('vault'); },
+  'new-tag': () => openTagEditor(null),
+  'edit-tag': (el) => openTagEditor(el.dataset.tag),
+  'apply-tag-rules': () => applyTagRules(),
   'reveal': (el) => {
     const k = el.dataset.key;
     if (state.revealed.has(k)) state.revealed.delete(k); else state.revealed.add(k);
@@ -2015,40 +2324,6 @@ const actions = {
 
   'record-hotkey': () => startHotkeyRecording(),
   'set-accent': (el) => { writePref('valtr.accent', el.dataset.accent); applyAppearance(); renderSettings(); },
-  'add-tag': async () => {
-    const input = $('#tag-new');
-    const name = input.value.trim();
-    if (!name) return;
-    try {
-      await api('/api/tags', { method: 'POST', body: { name } });
-      input.value = '';
-      await loadTags();
-      renderTagList();
-      toast(`Tag “${name}” added`);
-    } catch (e) { toast(e.message, 'error'); }
-  },
-  'rename-tag': async (el) => {
-    const old = el.dataset.tag;
-    const name = await promptDialog({ title: 'Rename tag', label: 'New name', value: old, confirmText: 'Rename' });
-    if (!name || name === old) return;
-    try {
-      await api(`/api/tags/${encodeURIComponent(old)}`, { method: 'PUT', body: { new_name: name } });
-      await Promise.all([loadTags(), loadPasswords(), loadNotes()]);
-      renderTagList();
-      toast('Tag renamed');
-    } catch (e) { toast(e.message, 'error'); }
-  },
-  'delete-tag': async (el) => {
-    const tag = el.dataset.tag;
-    const ok = await confirmDialog({ title: `Delete “${esc(tag)}”?`, message: 'The tag is removed from every login and note. The items themselves are kept.', confirmText: 'Delete tag', danger: true });
-    if (!ok) return;
-    try {
-      await api(`/api/tags/${encodeURIComponent(tag)}`, { method: 'DELETE' });
-      await Promise.all([loadTags(), loadPasswords(), loadNotes()]);
-      renderTagList();
-      toast('Tag deleted');
-    } catch (e) { toast(e.message, 'error'); }
-  },
   'import': () => $('#import-file').click(),
   'export': () => exportVault()
 };
@@ -2113,7 +2388,6 @@ function bindStatic() {
     applyAppearance();
     $$('#theme-seg button').forEach(x => x.classList.toggle('active', x === b));
   }));
-  $('#tag-new').addEventListener('keydown', (e) => { if (e.key === 'Enter') actions['add-tag'](); });
   $('#import-file').addEventListener('change', (e) => {
     const file = e.target.files[0];
     e.target.value = '';

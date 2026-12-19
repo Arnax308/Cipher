@@ -169,13 +169,13 @@ components:
 
 Cipher keeps the palette of a transit map after dark, not its diagrams. Each tag owns a line ink; each login carries that ink on a small tile; each password has a lifetime that runs from the day it was changed to the day it is due, and the app's job is to say plainly which ones need attention next. The ground is midnight-blue enamel with porcelain-white ink, and a porcelain day theme keeps every role so the vault reads the same at noon. Colour lives in dots, tiles, pills and figures, never in large fields: surfaces stay quiet tiles on hairlines so the inks and the three status signals carry all the meaning.
 
-Plain words beat metaphor wherever someone scans. The sidebar lists tags with a coloured dot and a count. The register groups logins under plain headings (a dot and the tag name; Overdue in red with a clock) and marks each row with a site-initial tile tinted in its tag's ink. The right rail is one health card whose rows say Overdue, Due soon, Weak, Reused and Don't care, each a filter. The open login's signature is the rotation lifetime bar: Changed on the left, Due on the right, a Today marker riding above, and the late stretch striped red. The Health view uses the same plain rows and words at full width.
+Plain words beat metaphor wherever someone scans. Tags live on their own page and in a tag menu on the register's filter row, not in the sidebar. The register groups logins under plain headings (a dot and the tag name; Overdue in red with a clock) and marks each row with a site-initial tile tinted in its tag's ink. The right rail is one health card whose rows say Overdue, Due soon, Weak, Reused and Don't care, each a filter. The open login's signature is the rotation lifetime bar: Changed on the left, Due on the right, a Today marker riding above, and the late stretch striped red. The Health view uses the same plain rows and words at full width.
 
 Type is chunky and confident where it carries figures and names (Hanken Grotesk at 800 to 900) and plain where it is read (Inter). The world refuses the category's grey list with a single blue accent; it also refuses Motion's game-like look, staying calm and trustworthy.
 
 **Key Characteristics:**
 - Midnight-blue enamel ground (night) and porcelain ground (day) with identical token roles.
-- Tags carry one of eight reserved inks (dots, tiles, pills); untagged logins use a grey "no line".
+- Tags carry an ink (one of eight assigned automatically, or one of twelve the user picks) and optionally an icon; untagged logins use a grey "no line". A login can carry several tags; the first is its main tag and sets its tile ink and group.
 - Red, amber and green each mean exactly one thing: overdue or danger, due soon or caution, healthy.
 - Hanken Grotesk 800 to 900 for titles, pills, counts and day figures; Inter for everything read.
 - Rounded tiles (11 to 20px) on 1px hairlines; pills fully round; logins marked by 10px-radius site-initial tiles in their tag's ink.
@@ -194,7 +194,7 @@ A dark enamel ground with porcelain ink, a user-picked accent for action and foc
 - **Signal Green** (#22c56f; day #0f9a52): healthy. Strong meters, the health score and bar (rail and Health view) when good, satisfied requirements, the quick-access status dot.
 
 ### Line inks (tags)
-- **Cobalt Line** (#3d7bff), **Violet Line** (#9d6bff), **Teal Line** (#12b5a5), **Magenta Line** (#e2489b), **Sky Line** (#2fb2ec), **Ochre Line** (#c98a4b), **Periwinkle Line** (#6f7cff), **Jade Line** (#3fbf9f): assigned in tag order by `lineColor()` from `LINE_INKS`, hashed when a tag is unknown. Used for the sidebar tag dot, the register group-heading dot, the site tile (ink at 22% over the tile, initial mixed 45% toward text), the tag pill in the open login's header (18% fill, ink mixed 58% toward text), the popup's station avatar ring and the Settings tag pills. The lifetime bar does not use line ink: it measures time, not tags.
+- **Cobalt Line** (#3d7bff), **Violet Line** (#9d6bff), **Teal Line** (#12b5a5), **Magenta Line** (#e2489b), **Sky Line** (#2fb2ec), **Ochre Line** (#c98a4b), **Periwinkle Line** (#6f7cff), **Jade Line** (#3fbf9f): assigned in tag order by `lineColor()` from `LINE_INKS`, hashed when a tag is unknown, unless the tag has its own colour from `TAG_COLORS` (the same family plus fuchsia, rose, sand and slate; still no red, amber or green). Used for the tag menu, the register group-heading dot or icon, the site tile (ink at 22% over the tile, initial mixed 45% toward text), the tag pill in the open login's header (18% fill, ink mixed 58% toward text), the popup's station avatar ring, the tag picker chips and the Tags page cards. The lifetime bar does not use line ink: it measures time, not tags.
 - **No Line Grey** (#8590b4; day #8a94b3): untagged logins.
 
 ### Neutral
@@ -208,7 +208,7 @@ A dark enamel ground with porcelain ink, a user-picked accent for action and foc
 ### Named Rules
 **The One Meaning Rule.** Red is overdue or danger, amber is due soon or caution, green is healthy, and nothing else may wear them; line inks are chosen to stay clear of all three.
 
-**The Night Rail Rule.** The left rail stays midnight (#0e1a3f) in the day theme too, so the tag dots always read as lit points on a dark board.
+**The Night Rail Rule.** The left rail stays midnight (#0e1a3f) in the day theme too, so the active nav icon always reads as a lit point on a dark board.
 
 **The Colour Lives in Inks Rule.** Surfaces are neutral tiles; colour appears only in tag dots, site tiles, pills, figures, the lifetime bar's status states and the accent action.
 
@@ -232,7 +232,7 @@ A dark enamel ground with porcelain ink, a user-picked accent for action and foc
 
 ## Layout
 
-The main window is a fixed grid: a 236px left rail, then a main column with a 76px top bar (title, subtitle, search, primary action). The left rail holds the four primary views at the top (Passwords, Secure notes, Generator, Health), the tag list beneath, and a footer with the secondary views (Activity, Settings), a one-line quick-access row and the account row. The Passwords view splits into register (320 to 380px), open login (fluid, content capped at 760px) and a 290px right rail of two tiles. Below 1320px the right rail hides; below 1180px the title subtitle hides; below 1100px the left rail collapses to 68px icons with badge counts pinned to the icon.
+The main window is a fixed grid: a 236px left rail, then a main column with a 76px top bar (title, subtitle, search, primary action). The left rail holds the five primary views at the top (Passwords, Secure notes, Tags, Generator, Health) and a footer with the secondary views (Activity, Settings), a one-line quick-access row and the account row. The Passwords view splits into register (320 to 380px), open login (fluid, content capped at 760px) and a 290px right rail of two tiles. Below 1320px the right rail hides; below 1180px the title subtitle hides; below 1100px the left rail collapses to 68px icons with badge counts pinned to the icon.
 
 Register rows are 56px with a 34px site-tile column; group headings are sticky with a fade to the ground. Gutters are 22 to 26px at the window edge; tiles and cards stack 14px apart; inner card padding is 16 to 22px. The quick-access popup is a frameless 18px-radius window: drag-region search head, detected-site chip, 54px result rows, a keyboard legend footer at 46px.
 
@@ -277,7 +277,7 @@ Pills 30px tall, strong hairline, secondary ink, a chunky tabular count. Active 
 Left rail: 38px primary nav items, no counts (the top bar already says how many are saved); active is raised tile with a hairline inset and accent icon. Health alone carries a count: a soft red pill (red at 15% with red ink). Below, Tags lists each tag as a 30px row with an 8px ink dot, the name, and a quiet Inter count. The footer holds Activity and Settings as 34px tertiary-ink items, then a single 38px quick-access row (status dot, "Quick access", small keycaps), then the account row.
 
 ### Register (signature)
-Logins grouped under plain sticky headings: an 8px ink dot, the tag name at 800 in secondary ink, and a quiet count. Each 56px row has a 34px site tile (the site's initial at 900 on the tag's ink at 22%, 10px radius), title and username, red and amber flag dots for weak and reused, and a right-aligned day figure. Due-soon figures turn amber. Overdue rows sit first under a red "Overdue" heading with a clock icon; they look like every other row except the red "late" figure, with no boxes or row tint. Don't-care rows drop to tertiary ink with the tile at half opacity and a moon in place of the figure. Selected rows get the raised tile and an accent-line inset.
+Logins grouped under plain sticky headings: an 8px ink dot (or the tag's icon on an 18px ink-tinted square), the tag name at 800 in secondary ink, and a quiet count. Logins group by main tag; while the tag menu filters to one tag, every row groups under that tag. Each 56px row has a 34px site tile (the site's initial at 900 on the tag's ink at 22%, 10px radius), title and username, red and amber flag dots for weak and reused, and a right-aligned day figure. Due-soon figures turn amber. Overdue rows sit first under a red "Overdue" heading with a clock icon; they look like every other row except the red "late" figure, with no boxes or row tint. Don't-care rows drop to tertiary ink with the tile at half opacity and a moon in place of the figure. Selected rows get the raised tile and an accent-line inset.
 
 ### Rotation lifetime bar (signature)
 A 20px-radius tile: the hero figure ("40 days left", "2 months late") with the Change password button beside it when due soon or overdue, then one plain sentence ("Due on Jan 26, 2027. 83% of its 8-month life used."). Below, an 8px bar on a linear time scale (no compression, no month ticks) from the change date to the due date. The used stretch is porcelain-grey ink on a healthy login and amber when due soon. A 14px Today marker (a dot with a short stem, ringed in the tile colour) sits on the bar with its label above. Changed and Due hang below at their ends. Overdue logins stretch the scale to today: the used stretch turns tertiary grey, a thin ink notch marks Due, and the stretch past Due is striped red; when Due would crowd Changed (under 24% of the way), the two merge into one label. A hairline-topped note at the foot says when Motion reminds (or reminded) you. Don't-care logins show "Not tracked" instead of a bar.
@@ -295,6 +295,14 @@ A wide modal titled "Change password for {site}" with four numbered steps on 26p
 When a site has more than one login, the open login's header adds its username under the domain, and a strip above the lifetime bar reads "N accounts on {site}" with one pill per account (accent-soft for the open one) to jump between them. Labels that would otherwise be ambiguous name the account: the change-password title and toast ("kim@mail.test on mailbox.test") and a second line in Due next.
 
 Logins are never merged automatically. When logins on one site share a password, a stacked info banner asks "Same account, different sign-ins?", explains that a merged login has a single password, and offers Merge or "They're separate accounts" (remembered, so it never asks again for that group). A login with several usernames shows a ghost "Split" button in its username row: a modal gives each username its own login and lets it keep the current password or one from history ("Show passwords" reveals them), so an account overwritten by a shared change gets its own password back. The change-password flow on such a login first asks "Which account are you changing?" with nothing pre-selected; picking one splits it off before saving.
+
+### Tags page
+Cards in an auto-fill grid (min 290px), tags in use first by login count. Each card has a 3px top edge in the tag's ink, a 40px ink-tinted icon square, the name at 17px/800 and its description, three figures (logins, health score tinted by tone or a dash when every login is don't care, and need attention), rule chips ("Rotate every 3 months", "Don't care", "Auto: bank, shop") and a ghost "View logins" link that opens the register filtered to that tag. A "No tag" card counts untagged logins. Tags nothing uses yet sit below as a compact row of chips under "Not used yet". When any tag has auto-tag words, a bar above the grid offers "Apply to existing logins".
+
+The tag editor opens from a card: a live preview (pill and group heading), name and description, colour swatches (an "A" dashed swatch for automatic, then the twelve inks), an icon grid (a dot, then twenty icons), a Rotation segmented control (ML lifetime / Fixed schedule with a day field and 30-day to 1-year presets / Don't care) with one line explaining the choice, and Auto-tag words with a checkbox to tag the matching existing logins now. Merge into another tag and Delete sit below a hairline. Rules: a fixed schedule overrides the ML lifetime; a login with several tags follows the shortest schedule; Don't care on any tag wins. The open login says when a tag sets its rotation ("Every 3 months (Finance tag)"), and its don't-care button is disabled when a tag rule sets it.
+
+### Tag menu and picker
+On the register's filter row, a chip with a native select ("All tags", each tag with its count, "No tag") filters by tag; when active it takes the tag's ink and icon and an × chip clears it. Picking tags (login editor, bulk Tag) uses toggle chips in each tag's ink, picked ones first and checked, plus a dashed "New tag" chip. The login editor suggests tags from auto-tag words while you type a new site, until you pick your own. Bulk Tag has Add tags and Remove tags modes.
 
 ### Select mode (bulk actions)
 A "Select" chip at the end of the register's filter row (or Ctrl+click on a row) turns rows' site tiles into 22px checkboxes; Shift+click picks a range, Ctrl+A picks everything visible, Esc leaves. Picked rows take the accent-soft fill and an accent-fill checkbox. A raised bar above the list shows the count, "Select all N" and "Clear", then Tag, Don't care (or Track again when every pick is already don't care) and a danger Delete. Selection never includes rows hidden by a filter or search, and Delete always confirms with the sites it names.
@@ -315,7 +323,7 @@ Same tokens: search well 44px at 13px radius, detected-site chip in accent fill,
 
 ### Do:
 - **Do** keep red (#ff6b73 / #d92631), amber (#f5a524) and green (#22c56f) for overdue, due soon and healthy only, in both themes.
-- **Do** give every tag an ink from `LINE_INKS`, and untagged logins the no-line grey (#8590b4).
+- **Do** give every tag an ink from `LINE_INKS` or `TAG_COLORS`, and untagged logins the no-line grey (#8590b4).
 - **Do** set titles, pills, counts and figures in Hanken Grotesk 800 to 900, and body copy in Inter 13.5px.
 - **Do** use the plain status names (Breached, Overdue, Due soon, Weak, Reused, Don't care) everywhere status appears: the register, the right rail, the Health view and filters.
 - **Do** separate tiles with tone and 1px hairlines; reserve shadows for floating layers.

@@ -44,6 +44,20 @@ function esc(value) {
 
 // Lucide-style 24px stroke icons, inlined so the app works fully offline
 const ICONS = {
+  briefcase: '<rect x="2" y="7" width="20" height="14" rx="2"/><path d="M16 7V5a2 2 0 0 0-2-2h-4a2 2 0 0 0-2 2v2M2 13h20"/>',
+  home: '<path d="M3 10.5 12 3l9 7.5V20a1 1 0 0 1-1 1h-5v-6h-6v6H4a1 1 0 0 1-1-1z"/>',
+  card: '<rect x="2" y="5" width="20" height="14" rx="2"/><path d="M2 10h20M6 15h4"/>',
+  cart: '<circle cx="9" cy="20" r="1.4"/><circle cx="18" cy="20" r="1.4"/><path d="M2 3h3l2.7 12.4a2 2 0 0 0 2 1.6h8.1a2 2 0 0 0 2-1.5L22 7H6"/>',
+  gamepad: '<rect x="2" y="7" width="20" height="11" rx="5"/><path d="M7 10.5v4M5 12.5h4"/><circle cx="15.5" cy="12" r="1" fill="currentColor" stroke="none"/><circle cx="18" cy="14" r="1" fill="currentColor" stroke="none"/>',
+  chat: '<path d="M21 12a8 8 0 0 1-11.6 7.1L4 20.5l1.4-5A8 8 0 1 1 21 12z"/>',
+  book: '<path d="M4 19.5V5a2 2 0 0 1 2-2h14v15H6a2 2 0 0 0-2 2 2 2 0 0 0 2 2h14"/>',
+  code: '<path d="m8 7-5 5 5 5M16 7l5 5-5 5M14 4l-4 16"/>',
+  film: '<rect x="3" y="3" width="18" height="18" rx="2"/><path d="M7 3v18M17 3v18M3 8h4M3 16h4M17 8h4M17 16h4"/>',
+  music: '<path d="M9 18V5l12-2v13"/><circle cx="6" cy="18" r="3"/><circle cx="18" cy="16" r="3"/>',
+  plane: '<path d="M17.8 19.2 16 11l3.5-3.5C21 6 21.5 4 21 3c-1-.5-3 0-4.5 1.5L13 8 4.8 6.2c-.5-.1-.9.1-1.1.5l-.3.5c-.2.5-.1 1 .3 1.3L9 12l-2 3H4l-1 1 3 2 2 3 1-1v-3l3-2 3.5 5.3c.3.4.8.5 1.3.3l.5-.2c.4-.3.6-.7.5-1.2z"/>',
+  heart: '<path d="M19 14c1.5-1.5 3-3.2 3-5.5A5.5 5.5 0 0 0 16.5 3c-1.8 0-3 .5-4.5 2-1.5-1.5-2.7-2-4.5-2A5.5 5.5 0 0 0 2 8.5c0 2.3 1.5 4 3 5.5l7 7z"/>',
+  star: '<path d="m12 2 3.1 6.3 6.9 1-5 4.9 1.2 6.8L12 17.8 5.8 21l1.2-6.8-5-4.9 6.9-1z"/>',
+  mail: '<rect x="2" y="4" width="20" height="16" rx="2"/><path d="m22 7-10 6L2 7"/>',
   lock: '<rect x="4" y="11" width="16" height="10" rx="2"/><path d="M8 11V7a4 4 0 0 1 8 0v4"/>',
   key: '<path d="M2.6 17.4A2 2 0 0 0 2 18.8V21a1 1 0 0 0 1 1h3a1 1 0 0 0 1-1v-1a1 1 0 0 1 1-1h1a1 1 0 0 0 1-1v-1a1 1 0 0 1 1-1h.2a2 2 0 0 0 1.4-.6l.8-.8a6.5 6.5 0 1 0-4-4z"/><circle cx="16.5" cy="7.5" r="1.2" fill="currentColor" stroke="none"/>',
   shield: '<path d="M12 22s8-3.5 8-10V5l-8-3-8 3v7c0 6.5 8 10 8 10z"/>',
@@ -380,8 +394,24 @@ const ACCENTS = {
 // Tags are drawn as metro lines. Red, amber and green stay reserved for overdue, due-soon and healthy,
 // so line inks avoid them.
 const LINE_INKS = ['#3d7bff', '#9d6bff', '#12b5a5', '#e2489b', '#2fb2ec', '#c98a4b', '#6f7cff', '#3fbf9f'];
+// What a tag can be given on the Tags page: one of these inks and one of these icons
+const TAG_COLORS = ['#3d7bff', '#6f7cff', '#9d6bff', '#c56bf0', '#e2489b', '#f07aa8', '#2fb2ec', '#12b5a5', '#3fbf9f', '#c98a4b', '#a3866a', '#8b95a8'];
+const TAG_ICONS = ['tag', 'briefcase', 'home', 'card', 'cart', 'gamepad', 'chat', 'book', 'code', 'film', 'music', 'plane', 'heart', 'star', 'mail', 'shield', 'globe', 'user', 'zap', 'lock'];
+
+// Per-tag settings from /api/tag-meta, keyed by lower-case name
+let TAG_META = {};
+function setTagMeta(list) {
+  TAG_META = Object.fromEntries((list || []).map(t => [t.name.toLowerCase(), t]));
+}
+function tagIcon(tag) {
+  const i = tag && TAG_META[String(tag).toLowerCase()]?.icon;
+  return i && ICONS[i] ? i : null;
+}
+
 function lineColor(tag, allTags) {
   if (!tag) return 'var(--no-line)';
+  const own = TAG_META[String(tag).toLowerCase()]?.color;
+  if (own) return own;
   const list = (allTags || []).map(t => t.toLowerCase());
   let i = list.indexOf(String(tag).toLowerCase());
   if (i < 0) { i = 0; for (const ch of String(tag).toLowerCase()) i = (i * 31 + ch.charCodeAt(0)) >>> 0; }
