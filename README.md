@@ -22,6 +22,7 @@ Cipher is a local-first, ML-powered password manager for Windows. No browser ext
 4. Cipher opens when the installer finishes. **Create your master password.** It encrypts everything and there is no way to recover it: if you forget it, the vault can only be reset, and everything in it is gone.
 
 ### First steps
+A short tour walks you through Cipher the first time your vault opens (replay it any time from Settings → Help → Show the tour).
 - **Quick access:** press **`Ctrl+Shift+L`** in any app or browser. Cipher detects the site, puts its logins on top, and fills the one you pick with Enter. You can change the hotkey in Settings → Quick access.
 - **Bring your passwords in:** Settings → Data → Import from CSV takes exports from Chrome, Edge, Firefox and Bitwarden.
 - **Start with Windows:** Settings → Quick access → Launch at startup. Cipher then starts quietly in the tray when you sign in, with no window popping up.

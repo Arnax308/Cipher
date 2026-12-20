@@ -70,6 +70,7 @@ function showScreen(id) {
 }
 
 async function showLock(reason = '') {
+  Tour.close();
   clearInterval(statusTimer);
   cancelHotkeyRecording();
   closeAllModals();
@@ -195,6 +196,46 @@ async function enterApp() {
   state.revision = state.status?.revision;
   await loadAll();
   switchView(state.view);
+  if (!Tour.isDone()) startTour();
+}
+
+// ════ FIRST-RUN TOUR ════
+function tourSteps() {
+  const hk = keycaps((state.hotkey && state.hotkey.hotkey) || 'ctrl+shift+l');
+  const view = (v) => () => { if (state.view !== v) switchView(v); };
+  return [
+    { icon: 'vault', title: 'Welcome to Cipher', before: view('vault'),
+      text: 'Your passwords live only on this PC, encrypted with your master password. This quick tour shows you around; it takes about a minute.' },
+    { target: '#topbar-actions [data-action="new-entry"]', icon: 'plus', title: 'Add a login', before: view('vault'),
+      text: 'Save a site, username and password. Cipher scores its strength, suggests tags and remembers when you set it, so it can tell you when it\'s time for a new one. Bringing passwords from a browser? Settings → Data → Import.' },
+    { target: '#vault-list', icon: 'key', title: 'Your logins', before: view('vault'),
+      html: '<p>Logins are grouped by tag, and anything overdue floats to the top. Click one to see it.</p><ul><li>The <b>lifetime bar</b> shows when the password was set and when it\'s due.</li><li>Several accounts on one site stay separate; you can merge or split them.</li></ul>' },
+    // The right rail hides in narrow windows; the step is dropped then
+    { target: '#vault-rail', optional: true, icon: 'gauge', title: 'At a glance', before: view('vault'),
+      text: 'Overdue, due soon, weak and reused passwords, counted for you. Click a row to show just those logins.' },
+    { target: '.quick-card', icon: 'keyboard', title: 'Quick access, from any app',
+      html: `<p>Press ${hk} in a browser or any app. Cipher spots the site, puts its logins on top, and <b>types the one you pick</b> straight into the page.</p><p>Just signed up somewhere? Press it and the new login is already filled in for you to save.</p>` },
+    { target: '[data-view="health"]', icon: 'shieldCheck', title: 'Health',
+      text: 'Everything that needs attention, plus a breach check against Have I Been Pwned. Your passwords never leave the PC: only the first 5 characters of each one\'s hash are sent.' },
+    { target: '[data-view="tags"]', icon: 'tag', title: 'Tags',
+      text: 'Give tags a colour and icon, put several on a login, set how often a tag\'s passwords should change (or "don\'t care"), and let Cipher tag new logins by site.' },
+    { target: '[data-view="generator"]', icon: 'sparkles', title: 'Generator',
+      text: 'Make a strong password or passphrase in one click. Secure notes, just above, keep recovery codes and Wi-Fi keys encrypted too.' },
+    { target: '[data-view="settings"]', icon: 'sliders', title: 'Settings',
+      text: 'Import from your browser, start Cipher with Windows, change the hotkey or auto-lock time, check for updates, and watch this tour again.' },
+    { target: '[data-action="lock"]', icon: 'lock', title: 'Locking',
+      html: `<p>Lock Cipher here or with ${keycaps('ctrl+l')}; it also locks itself when you're away. After 5 wrong master passwords it makes you wait, longer each time.</p><p><b>There's no way to recover a forgotten master password</b>, so keep it somewhere safe.</p>` },
+    { icon: 'check', title: 'You\'re all set', before: view('vault'),
+      text: `Add your first login or import your passwords, then try quick access on a site you use.` }
+  ];
+}
+
+async function startTour() {
+  closeAllModals();
+  if (state.view !== 'vault') switchView('vault');
+  await new Promise(r => requestAnimationFrame(() => requestAnimationFrame(r)));
+  const onScreen = (sel) => { const r = $(sel)?.getBoundingClientRect(); return !!(r && r.width && r.height); };
+  await Tour.start(tourSteps().filter(s => !s.optional || onScreen(s.target)));
 }
 
 // The backend bumps `revision` on every write. Anything saved elsewhere (the quick-access popup,
@@ -2347,6 +2388,7 @@ const actions = {
   'vault-filter-go': (el) => { state.vaultFilter = el.dataset.filter; state.vaultTag = ''; switchView('vault'); },
   'goto-health': () => switchView('health'),
   'goto-tags': () => switchView('tags'),
+  'start-tour': () => startTour(),
   'clear-vault-tag': () => { state.vaultTag = ''; renderVault(); },
   'tag-view': (el) => { state.vaultTag = el.dataset.tag; state.vaultFilter = 'all'; switchView('vault'); },
   'new-tag': () => openTagEditor(null),

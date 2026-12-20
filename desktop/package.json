@@ -1,7 +1,7 @@
 {
   "name": "cipher-desktop",
   "productName": "Cipher",
-  "version": "1.0.0",
+  "version": "1.0.1",
   "description": "Cipher - ML Powered Password Manager",
   "author": "Arnax308",
   "main": "electron_main.js",
