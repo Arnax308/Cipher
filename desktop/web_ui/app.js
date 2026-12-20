@@ -98,7 +98,34 @@ async function showLock(reason = '') {
   $('#lock-error').textContent = '';
   updateRequirements();
   showScreen('screen-lock');
+  if (!setup && state.status?.lockout_seconds > 0) { startLockout(state.status.lockout_seconds); return; }
   setTimeout(() => (setup ? $('#setup-name') : $('#master-input')).focus(), 50);
+}
+
+// Too many wrong master passwords: the form stays shut until the backend's wait is over
+let cancelLockout = null;
+function startLockout(seconds) {
+  if (cancelLockout) cancelLockout();
+  const input = $('#master-input');
+  const btn = $('#lock-submit');
+  input.value = '';
+  input.disabled = true;
+  btn.disabled = true;
+  $('#lock-form').classList.add('locked-out');
+  cancelLockout = runLockout(seconds, (left) => {
+    $('#lock-error').textContent = `Too many wrong attempts. Try again in ${fmtCountdown(left)}.`;
+    $('#lock-submit-text').textContent = `Try again in ${fmtCountdown(left)}`;
+  }, endLockout);
+}
+function endLockout() {
+  if (cancelLockout) cancelLockout();
+  cancelLockout = null;
+  $('#lock-form').classList.remove('locked-out');
+  $('#master-input').disabled = false;
+  $('#lock-submit').disabled = false;
+  $('#lock-submit-text').textContent = 'Unlock';
+  $('#lock-error').textContent = '';
+  if (!$('#screen-lock').classList.contains('hidden')) $('#master-input').focus();
 }
 
 function passwordRequirements(pw) {
@@ -144,15 +171,23 @@ async function handleLockSubmit(e) {
     state.status = await api('/api/status');
     enterApp();
   } catch (ex) {
-    err.textContent = ex.status === 401 ? 'Incorrect master password.' : ex.message;
-    $('#master-input').select();
-  } finally {
     btn.disabled = false;
     $('#lock-submit-text').textContent = setup ? 'Create vault' : 'Unlock';
+    if (ex.status === 429) {
+      const st = await api('/api/status').catch(() => null);
+      startLockout(st?.lockout_seconds || 30);
+      return;
+    }
+    err.textContent = ex.message;
+    $('#master-input').select();
+    return;
   }
+  btn.disabled = false;
+  $('#lock-submit-text').textContent = setup ? 'Create vault' : 'Unlock';
 }
 
 async function enterApp() {
+  if (cancelLockout) endLockout();
   showScreen('screen-app');
   clearInterval(statusTimer);
   statusTimer = setInterval(pollStatus, 15000);
@@ -2072,7 +2107,7 @@ function askMasterPassword({ title, message, confirmText, danger = false, onSubm
       await onSubmit(input.value);
       closeModal();
     } catch (e) {
-      $('#mp-error', modal).textContent = e.status === 401 ? 'Incorrect master password.' : e.message;
+      $('#mp-error', modal).textContent = e.message;
       btn.disabled = false;
       input.select();
     }

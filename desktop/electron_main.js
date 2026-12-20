@@ -1,4 +1,4 @@
-const { app, BrowserWindow, Tray, Menu, ipcMain, globalShortcut, shell, screen, clipboard, Notification } = require('electron');
+const { app, BrowserWindow, Tray, Menu, ipcMain, globalShortcut, shell, screen, clipboard, Notification, dialog } = require('electron');
 const path = require('path');
 const fs = require('fs');
 const http = require('http');
@@ -11,6 +11,13 @@ const STARTUP_REG_NAME = 'Cipher';
 const LEGACY_STARTUP_REG_NAME = 'Valtr'; // the app's name before it became Cipher
 const POPUP_WIDTH = 440;
 const POPUP_HEIGHT = 520;
+const APP_ID = 'com.arnax.cipher';
+// Installed from the setup exe (vs. run from source with npm start)
+const IS_PACKAGED = app.isPackaged;
+// "Start with Windows" launches with --hidden: Cipher waits in the tray instead of opening a window
+let startHidden = process.argv.includes('--hidden');
+const WINDOW_ICON = path.join(__dirname, 'assets', process.platform === 'win32' ? 'icon.ico' : 'icon.png');
+const NOTIFY_ICON = path.join(__dirname, 'assets', 'icon.png');
 
 let mainWindow = null;
 let popupWindow = null;
@@ -31,6 +38,11 @@ if (!app.requestSingleInstanceLock()) {
 } else {
   app.on('second-instance', () => showMainWindow());
   app.whenReady().then(onReady);
+}
+
+// Installed: the vault lives in %APPDATA%\Cipher\data. From source: next to the code, as before.
+function dataDir() {
+  return IS_PACKAGED ? path.join(app.getPath('userData'), 'data') : __dirname;
 }
 
 // ── BACKEND ──
@@ -71,6 +83,19 @@ async function startBackendServer() {
   try {
     const res = await api('GET', '/api/status', undefined, 1500);
     if (res.ok) {
+      // The installed app must not borrow the backend of a copy run from source: that one has its
+      // own vault, and locking it would lock the other copy out
+      const theirs = res.json && res.json.data_dir;
+      if (IS_PACKAGED && !(theirs && path.resolve(theirs).toLowerCase() === path.resolve(dataDir()).toLowerCase())) {
+        dialog.showMessageBoxSync({
+          type: 'info', title: 'Cipher', noLink: true,
+          message: 'Another copy of Cipher is already running',
+          detail: 'Quit the other copy (right-click its tray icon, then Quit Cipher) and open Cipher again.'
+        });
+        app.isQuitting = true;
+        app.quit();
+        return;
+      }
       // A backend left over from an earlier session may still hold the key: always start locked
       console.log(`Backend already running on 127.0.0.1:${PORT}`);
       await api('POST', '/api/lock').catch(() => {});
@@ -78,21 +103,29 @@ async function startBackendServer() {
     }
   } catch (e) { /* not running yet */ }
 
-  const logPath = path.join(__dirname, 'valtr_backend.log');
+  fs.mkdirSync(dataDir(), { recursive: true });
+  const logPath = path.join(dataDir(), IS_PACKAGED ? 'cipher_backend.log' : 'valtr_backend.log');
   let logFd = 'ignore';
   try { logFd = fs.openSync(logPath, 'a'); } catch (e) { /* logging is best effort */ }
 
-  const pythonExe = findPython();
-  console.log(`Starting backend with ${pythonExe}`);
-  pythonProcess = spawn(pythonExe, [path.join(__dirname, 'app.py')], {
-    cwd: __dirname,
-    env: { ...process.env, PYTHONUNBUFFERED: '1' },
+  // Installed: the bundled backend exe (no Python needed). From source: python app.py.
+  const bundled = path.join(process.resourcesPath, 'backend', 'cipher-backend.exe');
+  const cmd = IS_PACKAGED ? bundled : findPython();
+  const args = IS_PACKAGED ? [] : [path.join(__dirname, 'app.py')];
+  const env = { ...process.env, PYTHONUNBUFFERED: '1' };
+  if (IS_PACKAGED) env.CIPHER_DATA_DIR = dataDir();
+  console.log(`Starting backend with ${cmd}`);
+  pythonProcess = spawn(cmd, args, {
+    cwd: IS_PACKAGED ? path.dirname(bundled) : __dirname,
+    env,
     windowsHide: true,
     stdio: ['ignore', logFd, logFd]
   });
   pythonProcess.on('error', (err) => {
-    console.error('Failed to start Python backend:', err);
-    notify('Cipher backend failed to start', `Could not run ${pythonExe}. Set VALTR_PYTHON to your python.exe.`);
+    console.error('Failed to start the backend:', err);
+    notify('Cipher backend failed to start', IS_PACKAGED
+      ? 'Try reinstalling Cipher.'
+      : `Could not run ${cmd}. Set VALTR_PYTHON to your python.exe.`);
   });
   pythonProcess.on('exit', (code) => {
     pythonProcess = null;
@@ -121,7 +154,7 @@ async function waitForBackend(maxMs = 30000) {
 
 function notify(title, body) {
   try {
-    if (Notification.isSupported()) new Notification({ title, body, icon: path.join(__dirname, 'logo.png') }).show();
+    if (Notification.isSupported()) new Notification({ title, body, icon: NOTIFY_ICON }).show();
   } catch (e) { /* notifications are optional */ }
 }
 
@@ -156,14 +189,17 @@ function createMainWindow() {
     minHeight: 640,
     title: 'Cipher',
     backgroundColor: '#0b1638',
-    icon: path.join(__dirname, 'logo.png'),
+    icon: WINDOW_ICON,
     webPreferences: secureWebPreferences(),
     autoHideMenuBar: true,
     show: false
   });
   lockDownNavigation(mainWindow);
   mainWindow.loadFile(path.join(__dirname, 'web_ui', 'index.html'));
-  mainWindow.once('ready-to-show', () => mainWindow.show());
+  mainWindow.once('ready-to-show', () => {
+    if (!startHidden) mainWindow.show();
+    startHidden = false;
+  });
 
   mainWindow.on('close', (event) => {
     if (app.isQuitting) return;
@@ -201,7 +237,7 @@ function initPopupWindow() {
     alwaysOnTop: true,
     skipTaskbar: true,
     show: false,
-    icon: path.join(__dirname, 'logo.png'),
+    icon: WINDOW_ICON,
     webPreferences: secureWebPreferences()
   });
   // 'screen-saver' level keeps the popup above full-screen apps and games
@@ -406,7 +442,7 @@ function refreshTrayMenu() {
 
 function createTray() {
   try {
-    tray = new Tray(path.join(__dirname, 'logo.png'));
+    tray = new Tray(WINDOW_ICON);
     tray.setToolTip('Cipher');
     tray.on('click', () => showMainWindow());
     refreshTrayMenu();
@@ -428,12 +464,57 @@ function getStartupBatPath() {
 }
 
 function regValueExists(name) {
+  return regValue(name) !== null;
+}
+
+function regValue(name) {
   try {
-    execSync(`reg query "${STARTUP_REG_KEY}" /v "${name}"`, { encoding: 'utf8', windowsHide: true, stdio: 'pipe' });
-    return true;
+    const out = execSync(`reg query "${STARTUP_REG_KEY}" /v "${name}"`, { encoding: 'utf8', windowsHide: true, stdio: 'pipe' });
+    const m = out.match(/REG_SZ\s+(.*)/);
+    return m ? m[1].trim() : '';
   } catch (e) {
-    return false;
+    return null;
   }
+}
+
+// What "start with Windows" runs: the installed exe (straight to the tray, no console window), or
+// the source launcher when running from source
+function startupCommand() {
+  return IS_PACKAGED ? `"${process.execPath}" --hidden` : `"${getStartupBatPath()}"`;
+}
+
+// The installed app takes over "start with Windows" from a copy run from source, so login no
+// longer opens a console window for Run-Cipher.bat
+function repointStartup() {
+  if (!IS_PACKAGED) return;
+  const current = regValue(STARTUP_REG_NAME);
+  if (current && current !== startupCommand()) setStartupEnabled(true);
+}
+
+// First run of the installed app: copy the vault over from a copy run from source, found through
+// its "start with Windows" entry. Copied rather than moved, so the source copy keeps working.
+function migrateSourceVault() {
+  if (!IS_PACKAGED) return null;
+  const target = dataDir();
+  if (fs.existsSync(path.join(target, 'vault.db'))) return null;
+  for (const name of [STARTUP_REG_NAME, LEGACY_STARTUP_REG_NAME]) {
+    const value = regValue(name);
+    if (!value || !/\.bat"?$/i.test(value)) continue;
+    const dir = path.dirname(value.replace(/"/g, ''));
+    if (!fs.existsSync(path.join(dir, 'vault.db'))) continue;
+    try {
+      fs.mkdirSync(target, { recursive: true });
+      for (const f of ['vault.db', 'vault.db-wal', 'vault.db-shm', 'rotation.json']) {
+        if (fs.existsSync(path.join(dir, f))) fs.copyFileSync(path.join(dir, f), path.join(target, f));
+      }
+      if (fs.existsSync(path.join(dir, 'favicons'))) fs.cpSync(path.join(dir, 'favicons'), path.join(target, 'favicons'), { recursive: true });
+      console.log(`Copied the vault from ${dir}`);
+      return dir;
+    } catch (e) {
+      console.error('Failed to copy the vault:', e);
+    }
+  }
+  return null;
 }
 
 // Valtr was renamed to Cipher: carry a "start with Windows" choice over to the new name and launcher
@@ -459,7 +540,8 @@ function isStartupEnabled() {
 function setStartupEnabled(enabled) {
   try {
     if (enabled) {
-      execSync(`reg add "${STARTUP_REG_KEY}" /v "${STARTUP_REG_NAME}" /t REG_SZ /d "\\"${getStartupBatPath()}\\"" /f`, { encoding: 'utf8', windowsHide: true });
+      const data = startupCommand().replace(/"/g, '\\"');
+      execSync(`reg add "${STARTUP_REG_KEY}" /v "${STARTUP_REG_NAME}" /t REG_SZ /d "${data}" /f`, { encoding: 'utf8', windowsHide: true });
     } else {
       execSync(`reg delete "${STARTUP_REG_KEY}" /v "${STARTUP_REG_NAME}" /f`, { encoding: 'utf8', windowsHide: true });
     }
@@ -532,9 +614,13 @@ function registerIpc() {
 // ── LIFECYCLE ──
 async function onReady() {
   Menu.setApplicationMenu(null);
+  if (process.platform === 'win32' && IS_PACKAGED) app.setAppUserModelId(APP_ID);
   registerIpc();
+  const copiedFrom = migrateSourceVault();
   migrateLegacyStartup();
+  repointStartup();
   startBackendServer();
+  if (copiedFrom) notify('Your vault moved in', `Cipher copied your vault from ${copiedFrom}. The original is untouched.`);
   createMainWindow();
   initPopupWindow();
   createTray();

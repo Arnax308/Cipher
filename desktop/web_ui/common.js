@@ -34,6 +34,22 @@ async function api(path, { method = 'GET', body } = {}) {
   return data;
 }
 
+// Master password lockout: the backend makes you wait after 5 wrong tries, longer each time.
+// Runs tick(secondsLeft) every second until the wait is over, then done(). Returns a cancel function.
+function runLockout(seconds, tick, done) {
+  const end = Date.now() + seconds * 1000;
+  let timer = null;
+  const step = () => {
+    const left = Math.ceil((end - Date.now()) / 1000);
+    if (left <= 0) { clearInterval(timer); done(); return; }
+    tick(left);
+  };
+  step();
+  timer = setInterval(step, 1000);
+  return () => clearInterval(timer);
+}
+function fmtCountdown(s) { return `${Math.floor(s / 60)}:${String(s % 60).padStart(2, '0')}`; }
+
 // ── DOM ──
 const $ = (sel, root = document) => root.querySelector(sel);
 const $$ = (sel, root = document) => Array.from(root.querySelectorAll(sel));
@@ -419,8 +435,20 @@ function lineColor(tag, allTags) {
 }
 
 // Interchange mark: a cobalt line and an amber line meeting at one station
-const BRAND_SVG = '<svg viewBox="0 0 40 40" aria-hidden="true"><path d="M3 27h10l14-14h10" fill="none" stroke="#3d7bff" stroke-width="6" stroke-linecap="round" stroke-linejoin="round"/><path d="M20 3v34" fill="none" stroke="#f5a524" stroke-width="6" stroke-linecap="round"/><circle cx="20" cy="20" r="6.5" fill="#fff" stroke="#0e1a3f" stroke-width="3"/></svg>';
-function hydrateBrand(root = document) { $$('.brand-mark', root).forEach(el => { el.innerHTML = BRAND_SVG; }); }
+// The Cipher mark (same drawing as assets/icon.svg, with the bolder small-size strokes).
+// Each copy gets its own gradient ids: a shared id inside a hidden screen would leave the others unpainted.
+let brandSeq = 0;
+function brandSvg() {
+  const n = ++brandSeq;
+  return `<svg viewBox="0 0 1024 1024" aria-hidden="true"><defs>`
+    + `<linearGradient id="bm-bg-${n}" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#1b3478"/><stop offset="1" stop-color="#0b1638"/></linearGradient>`
+    + `<linearGradient id="bm-ring-${n}" x1="0.15" y1="0" x2="0.85" y2="1"><stop offset="0" stop-color="#8cb8ff"/><stop offset="0.55" stop-color="#3d7bff"/><stop offset="1" stop-color="#2a55d6"/></linearGradient></defs>`
+    + `<rect x="24" y="24" width="976" height="976" rx="210" fill="url(#bm-bg-${n})"/>`
+    + `<rect x="28" y="28" width="968" height="968" rx="206" fill="none" stroke="#9fc0ff" stroke-opacity=".14" stroke-width="8"/>`
+    + `<path d="M727.8 303.6A300 300 0 1 0 727.8 720.4" fill="none" stroke="url(#bm-ring-${n})" stroke-width="156" stroke-linecap="round"/>`
+    + `<g fill="#fff"><circle cx="512" cy="466" r="96"/><path d="M468 496L556 496L592 678Q595 700 570 700L454 700Q429 700 432 678Z"/></g></svg>`;
+}
+function hydrateBrand(root = document) { $$('.brand-mark', root).forEach(el => { el.innerHTML = brandSvg(); }); }
 
 function readPref(key, fallback) {
   try { return localStorage.getItem(key) || fallback; } catch (e) { return fallback; }

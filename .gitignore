@@ -38,3 +38,7 @@ desktop/popup_restored.py
 # Rotation dates for Motion (site names; written by database.write_rotation_file)
 rotation.json
 rotation.json.tmp
+
+# Installer build output (desktop/build_installer.ps1)
+desktop/build/
+desktop/dist/

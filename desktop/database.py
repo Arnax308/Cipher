@@ -4,7 +4,11 @@ import json
 from datetime import datetime, timedelta
 
 BASE_DIR = os.path.dirname(os.path.abspath(__file__))
-DB_PATH = os.environ.get("VALTR_DB", os.path.join(BASE_DIR, "vault.db"))
+# The installed app keeps its data in %APPDATA%\Cipher (Electron passes CIPHER_DATA_DIR); running
+# from source keeps it next to the code as before.
+DATA_DIR = os.environ.get("CIPHER_DATA_DIR") or BASE_DIR
+os.makedirs(DATA_DIR, exist_ok=True)
+DB_PATH = os.environ.get("VALTR_DB", os.path.join(DATA_DIR, "vault.db"))
 # When each password is due for rotation, for Motion (the task app) to remind you. Only the site
 # and the date: never usernames or passwords. The site names are already unencrypted in vault.db.
 ROTATION_FILE = os.environ.get("VALTR_ROTATION_FILE", os.path.join(os.path.dirname(DB_PATH), "rotation.json"))

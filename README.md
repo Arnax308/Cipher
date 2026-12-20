@@ -14,13 +14,25 @@ Your vault never touches the cloud. It's just you, AES-256-GCM encryption, and s
 - 📝 **Secure Notes**: Encrypted notes with tagging, visibility toggle, and association to passwords.
 - 🏥 **Vault Health Dashboard**: At-a-glance audit of reused, weak, and expiring passwords with an overall vault health score.
 - 🌙 **Don't care**: Mark a login you keep only for the record (a site you no longer use). It stops getting rotation warnings and Motion tasks; it's still flagged if it shares a password with a site you do care about.
-- ✅ **Motion tasks**: Cipher writes `desktop/rotation.json` (site names and rotation dates only, never usernames or passwords). Motion turns each password due within 15 days into a "Change your <site> password" task.
+- ✅ **Motion tasks**: Cipher writes `rotation.json` next to the vault (`%APPDATA%\Cipher\data` when installed, `desktop/` when run from source) (site names and rotation dates only, never usernames or passwords). Motion turns each password due within 15 days into a "Change your <site> password" task.
 - 🔁 **Password History**: Full encrypted history of previous passwords for every credential.
 - 📂 **Categories**: Organize passwords into categories (Work, Personal, Finance, etc.) with custom category support.
 - ⏰ **Auto-Lock**: Configurable inactivity timer that automatically locks your vault.
+- 🧱 **Lockout**: After 5 wrong master passwords Cipher makes you wait 30 seconds, and each further miss doubles the wait (1 min, 2 min, 4 min ... up to an hour), like a phone lock screen. The count survives restarts, and guesses are checked one at a time.
 - 🎨 **Themes**: Dark, light or follow Windows, with a choice of accent colours.
 
-## 🚀 How to run this thing
+## 📦 Install
+Grab `Cipher-Setup-<version>.exe` (build it with the steps below) and run it. It installs per user (no admin), adds Start menu and desktop shortcuts, and needs no Python: the backend is bundled. Your vault lives in `%APPDATA%\Cipher\data` and stays put if you uninstall. With "Start with Windows" on, Cipher starts straight into the tray, no console window.
+
+Moving from a copy you ran from source? Quit it first (tray icon → Quit Cipher). If its "Start with Windows" was on, the installed app finds that copy's `vault.db` and copies it over on first launch (the original is left alone), then takes over the startup entry. Otherwise copy `desktop\vault.db` into `%APPDATA%\Cipher\data\` yourself before the first launch.
+
+To build the installer:
+```powershell
+powershell -ExecutionPolicy Bypass -File desktop\build_installer.ps1
+```
+It bundles the backend with PyInstaller (`desktop/cipher-backend.spec`), then packages everything with electron-builder into `desktop/dist/Cipher-Setup-<version>.exe`. The installer isn't code-signed, so Windows SmartScreen will warn the first time: More info → Run anyway.
+
+## 🚀 Run from source
 First off, clone the repo and get your environment sorted:
 ```bash
 git clone https://github.com/Arnax308/Password-Manager-ML.git

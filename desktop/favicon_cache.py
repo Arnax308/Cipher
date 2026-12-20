@@ -6,7 +6,7 @@ import os
 import threading
 import requests
 
-_BASE_DIR = os.path.join(os.path.dirname(os.path.abspath(__file__)), "favicons")
+_BASE_DIR = os.path.join(os.environ.get("CIPHER_DATA_DIR") or os.path.dirname(os.path.abspath(__file__)), "favicons")
 _lock = threading.Lock()
 _session = requests.Session()
 _session.trust_env = False  # bypass proxy

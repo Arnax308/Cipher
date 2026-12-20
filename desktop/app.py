@@ -12,6 +12,8 @@ import datetime
 import base64
 import hashlib
 import re
+import math
+import threading
 from fnmatch import fnmatch
 from concurrent.futures import ThreadPoolExecutor
 import requests
@@ -45,9 +47,92 @@ ON_DB_UPDATE = []
 DATA_REVISION = 0
 _last_activity = time.time()
 
-# ── Rate Limiting State ──
-_unlock_failures = 0
-_last_failure_time = 0.0
+# ── Master password lockout ──
+# Like a phone lock screen: 5 free tries, then a 30 second wait, and every further wrong try
+# doubles it (1 min, 2 min, 4 min ... up to an hour). The count lives in the database so quitting
+# the app doesn't reset it, and guesses are checked one at a time so parallel requests can't
+# squeeze in extra tries. A correct password clears it.
+FREE_ATTEMPTS = 5
+FIRST_LOCKOUT_S = 30
+MAX_LOCKOUT_S = 3600
+_guess_lock = threading.Lock()
+
+
+def _cfg_num(key: str) -> float:
+    try:
+        return float(database.get_config(key) or 0)
+    except (TypeError, ValueError):
+        return 0.0
+
+
+def lockout_state():
+    """(wrong tries so far, seconds left to wait)."""
+    failures = int(_cfg_num('auth_failures'))
+    until = _cfg_num('auth_locked_until')
+    set_at = _cfg_num('auth_locked_at')
+    now = time.time()
+    if until and now < set_at:
+        # The clock was wound back: restart the wait from now instead of letting it vanish
+        until = now + (until - set_at)
+        database.save_config('auth_locked_until', str(until))
+        database.save_config('auth_locked_at', str(now))
+    return failures, max(0, math.ceil(until - now))
+
+
+def lockout_seconds_for(failures: int) -> int:
+    if failures < FREE_ATTEMPTS:
+        return 0
+    return min(MAX_LOCKOUT_S, FIRST_LOCKOUT_S * 2 ** min(failures - FREE_ATTEMPTS, 12))
+
+
+def _wait_text(seconds: int) -> str:
+    if seconds < 60:
+        return f"{seconds} second{'s' if seconds != 1 else ''}"
+    minutes = math.ceil(seconds / 60)
+    return f"{minutes} minute{'s' if minutes != 1 else ''}"
+
+
+def _locked_out(seconds: int) -> HTTPException:
+    return HTTPException(
+        status_code=429,
+        detail=f"Too many wrong attempts. Try again in {_wait_text(seconds)}.",
+        headers={"Retry-After": str(seconds)},
+    )
+
+
+def check_master(password: str, wrong_status: int = 401) -> bytes:
+    """Verify the master password, counting wrong tries. Every master password check goes through
+    here, so a guess made from any screen counts. Returns the salt; raises 429 while locked out,
+    and `wrong_status` for a wrong password."""
+    with _guess_lock:
+        failures, wait = lockout_state()
+        if wait:
+            raise _locked_out(wait)
+        salt = base64.b64decode(database.get_config('salt'))
+        test_cipher = base64.b64decode(database.get_config('test_cipher'))
+        test_nonce = base64.b64decode(database.get_config('test_nonce'))
+        if encryption.verify_master_password(password, salt, test_cipher, test_nonce):
+            if failures:
+                database.save_config('auth_failures', '0')
+                database.save_config('auth_locked_until', '0')
+                database.save_config('auth_locked_at', '0')
+            return salt
+        failures += 1
+        database.save_config('auth_failures', str(failures))
+        wait = lockout_seconds_for(failures)
+        database.add_security_log('AUTH_FAILURE', f'Wrong master password (attempt {failures})', 'danger')
+        if wait:
+            now = time.time()
+            database.save_config('auth_locked_until', str(now + wait))
+            database.save_config('auth_locked_at', str(now))
+            database.add_security_log('AUTH_LOCKOUT', f'Master password locked for {_wait_text(wait)} after {failures} wrong attempts', 'danger')
+            raise _locked_out(wait)
+        left = FREE_ATTEMPTS - failures
+        detail = "Incorrect master password."
+        if left <= 2:
+            detail += f" {left} more {'try' if left == 1 else 'tries'} before a {FIRST_LOCKOUT_S}-second wait."
+        raise HTTPException(status_code=wrong_status, detail=detail)
+
 
 def notify_update():
     global DATA_REVISION
@@ -246,12 +331,8 @@ def require_auth():
     return CURRENT_KEY
 
 def _verify_master(password: str) -> bytes:
-    salt = base64.b64decode(database.get_config('salt'))
-    test_cipher = base64.b64decode(database.get_config('test_cipher'))
-    test_nonce = base64.b64decode(database.get_config('test_nonce'))
-    if not encryption.verify_master_password(password, salt, test_cipher, test_nonce):
-        raise HTTPException(status_code=401, detail="Invalid master password")
-    return salt
+    # Used while unlocked (export, import): a wrong password must not read as "vault locked" (401)
+    return check_master(password, wrong_status=403)
 
 @app.post("/api/setup")
 def setup_vault(req: SetupRequest):
@@ -286,42 +367,19 @@ def setup_vault(req: SetupRequest):
 
 @app.post("/api/unlock")
 def unlock_vault(req: UnlockRequest):
-    global _unlock_failures, _last_failure_time
-
-    now_time = time.time()
-    if _unlock_failures >= 5:
-        if now_time - _last_failure_time > 10:
-            _unlock_failures = 0
-        else:
-            remaining = round(10 - (now_time - _last_failure_time), 1)
-            raise HTTPException(
-                status_code=429,
-                detail=f"Too many failed attempts. Try again in {remaining}s."
-            )
-
     if not database.is_vault_setup():
         raise HTTPException(status_code=400, detail="Vault not configured")
-        
-    salt = base64.b64decode(database.get_config('salt'))
-    test_cipher = base64.b64decode(database.get_config('test_cipher'))
-    test_nonce = base64.b64decode(database.get_config('test_nonce'))
-    
-    if encryption.verify_master_password(req.master_password, salt, test_cipher, test_nonce):
-        global CURRENT_KEY, _last_activity
-        CURRENT_KEY = encryption.derive_key(req.master_password, salt)
-        _last_activity = time.time()
-        _unlock_failures = 0  # Reset on success
-        database.add_security_log('VAULT_UNLOCK', 'Vault master authentication successful', 'info')
-        return {"message": "Vault unlocked"}
-    else:
-        _unlock_failures += 1
-        _last_failure_time = time.time()
-        database.add_security_log('AUTH_FAILURE', 'Failed master password attempt', 'danger')
-        raise HTTPException(status_code=401, detail="Invalid master password")
+
+    salt = check_master(req.master_password)
+    global CURRENT_KEY, _last_activity
+    CURRENT_KEY = encryption.derive_key(req.master_password, salt)
+    _last_activity = time.time()
+    database.add_security_log('VAULT_UNLOCK', 'Vault master authentication successful', 'info')
+    return {"message": "Vault unlocked"}
 
 @app.post("/api/lock")
 def lock_vault():
-    # Note: does not reset the unlock rate limiter, otherwise locking would let brute force continue
+    # Locking leaves the wrong-try count alone, otherwise lock/unlock cycles would reset it
     global CURRENT_KEY
     was_unlocked = CURRENT_KEY is not None
     CURRENT_KEY = None
@@ -341,12 +399,7 @@ def get_security_logs(key: bytes = Depends(require_auth)):
 @app.post("/api/change-master")
 def change_master(req: ChangeMasterRequest, key: bytes = Depends(require_auth)):
     # 1. Verify old password
-    salt = base64.b64decode(database.get_config('salt'))
-    test_cipher = base64.b64decode(database.get_config('test_cipher'))
-    test_nonce = base64.b64decode(database.get_config('test_nonce'))
-    
-    if not encryption.verify_master_password(req.old_password, salt, test_cipher, test_nonce):
-        raise HTTPException(status_code=401, detail="Current master password is incorrect")
+    salt = check_master(req.old_password, wrong_status=403)
     if req.old_password == req.new_password:
         raise HTTPException(status_code=400, detail="New master password must be different from the current one.")
         
@@ -498,7 +551,17 @@ def get_status():
         "master_ttl_days": master_ttl_days,
         "auto_lock_minutes": _auto_lock_minutes(),
         "revision": DATA_REVISION,
+        # Lets Electron tell its own backend from one started by another copy of Cipher
+        "data_dir": database.DATA_DIR,
+        **_lockout_status(is_setup),
     }
+
+
+def _lockout_status(is_setup: bool) -> dict:
+    if not is_setup:
+        return {"lockout_seconds": 0, "failed_attempts": 0}
+    failures, wait = lockout_state()
+    return {"lockout_seconds": wait, "failed_attempts": failures}
 
 @app.post("/api/passwords")
 def save_password(req: PasswordSaveRequest, key: bytes = Depends(require_auth)):

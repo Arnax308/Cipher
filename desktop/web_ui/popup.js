@@ -44,7 +44,8 @@ async function refresh() {
     $('#unlock-error').textContent = status.is_setup ? '' : 'Create your vault in the main Cipher window first.';
     $('#unlock-input').disabled = !status.is_setup;
     $('#unlock-input').value = '';
-    setTimeout(() => $('#unlock-input').focus(), 30);
+    if (status.is_setup && status.lockout_seconds > 0) startPopLockout(status.lockout_seconds);
+    else setTimeout(() => $('#unlock-input').focus(), 30);
     return;
   }
   showPane('list');
@@ -313,7 +314,12 @@ document.addEventListener('DOMContentLoaded', () => {
       refresh();
     } catch (ex) {
       input.disabled = false;
-      $('#unlock-error').textContent = ex.status === 401 ? 'Incorrect master password.' : ex.message;
+      if (ex.status === 429) {
+        const st = await api('/api/status').catch(() => null);
+        startPopLockout(st?.lockout_seconds || 30);
+        return;
+      }
+      $('#unlock-error').textContent = ex.message;
       input.select();
     }
   });
@@ -346,3 +352,20 @@ document.addEventListener('DOMContentLoaded', () => {
 
   refresh();
 });
+
+// Too many wrong master passwords: keep the field shut until the wait is over
+let cancelPopLockout = null;
+function startPopLockout(seconds) {
+  if (cancelPopLockout) cancelPopLockout();
+  const input = $('#unlock-input');
+  input.value = '';
+  input.disabled = true;
+  cancelPopLockout = runLockout(seconds, (left) => {
+    $('#unlock-error').textContent = `Too many wrong attempts. Try again in ${fmtCountdown(left)}.`;
+  }, () => {
+    cancelPopLockout = null;
+    input.disabled = false;
+    $('#unlock-error').textContent = '';
+    input.focus();
+  });
+}

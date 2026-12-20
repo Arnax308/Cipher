@@ -1,12 +1,55 @@
 {
   "name": "cipher-desktop",
+  "productName": "Cipher",
   "version": "1.0.0",
   "description": "Cipher - ML Powered Password Manager",
+  "author": "Arnax308",
   "main": "electron_main.js",
   "scripts": {
-    "start": "electron electron_main.js"
+    "start": "electron electron_main.js",
+    "dist": "electron-builder --win nsis"
   },
   "devDependencies": {
-    "electron": "^33.2.1"
+    "electron": "^33.2.1",
+    "electron-builder": "^26.18.0"
+  },
+  "build": {
+    "appId": "com.arnax.cipher",
+    "productName": "Cipher",
+    "copyright": "Arnax308",
+    "directories": {
+      "output": "dist",
+      "buildResources": "assets"
+    },
+    "files": [
+      "electron_main.js",
+      "preload.js",
+      "package.json",
+      "web_ui/**/*",
+      "assets/**/*"
+    ],
+    "extraResources": [
+      { "from": "build/backend/cipher-backend", "to": "backend" }
+    ],
+    "win": {
+      "target": "nsis",
+      "icon": "assets/icon.ico",
+      "executableName": "Cipher"
+    },
+    "nsis": {
+      "oneClick": false,
+      "perMachine": false,
+      "allowToChangeInstallationDirectory": true,
+      "createDesktopShortcut": true,
+      "createStartMenuShortcut": true,
+      "shortcutName": "Cipher",
+      "installerIcon": "assets/icon.ico",
+      "uninstallerIcon": "assets/icon.ico",
+      "installerHeaderIcon": "assets/icon.ico",
+      "runAfterFinish": true,
+      "deleteAppDataOnUninstall": false,
+      "include": "installer.nsh",
+      "artifactName": "Cipher-Setup-${version}.${ext}"
+    }
   }
 }
