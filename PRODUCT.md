@@ -45,7 +45,7 @@ A local-first password manager that needs no browser extension. It reads the sit
 
 - Name: Cipher. Tagline in the README: "Because I can't remember my passwords".
 - Its own identity, deliberately not Motion's game-like look: calm and trustworthy.
-- Existing asset: `desktop/logo.png`.
+- Icon: `desktop/assets/icon.svg` (with `icon.png` and `icon.ico`), a blue "C" ring with a keyhole on a midnight-blue tile.
 
 ## Evidence on Hand
 
