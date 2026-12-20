@@ -436,6 +436,7 @@ function refreshTrayMenu() {
     { type: 'separator' },
     { label: 'Lock vault', click: () => lockVaultEverywhere() },
     { type: 'separator' },
+    ...updateTrayItems(),
     { label: 'Quit Cipher', click: () => { app.isQuitting = true; app.quit(); } }
   ]));
 }
@@ -456,6 +457,107 @@ async function lockVaultEverywhere() {
   for (const win of [mainWindow, popupWindow]) {
     if (win && !win.isDestroyed()) win.webContents.send('vault-locked');
   }
+}
+
+// ── UPDATES ──
+// The installed app looks for a newer release on GitHub (Arnax308/Cipher, set in package.json
+// "publish") at launch and every 6 hours, downloads it in the background, and installs it when
+// Cipher next quits, or straight away from Settings or the tray. Only release metadata is
+// fetched; nothing from the vault leaves the machine. Running from source, updates come from git.
+const UPDATE_INTERVAL_MS = 6 * 60 * 60 * 1000;
+let autoUpdater = null;
+let updateTimer = null;
+let updateState = {
+  supported: false, version: app.getVersion(), auto: true,
+  status: 'idle', // idle | checking | current | downloading | ready | error
+  available: null, progress: 0, error: null, checkedAt: null
+};
+
+function updatePrefsPath() { return path.join(app.getPath('userData'), 'updates.json'); }
+function readUpdatePrefs() {
+  try { return JSON.parse(fs.readFileSync(updatePrefsPath(), 'utf8')); } catch (e) { return {}; }
+}
+
+function setUpdateState(patch) {
+  updateState = { ...updateState, ...patch };
+  for (const win of [mainWindow]) {
+    if (win && !win.isDestroyed()) win.webContents.send('update-status', updateState);
+  }
+  refreshTrayMenu();
+}
+
+function updateErrorText(err) {
+  const msg = String((err && err.message) || err || '');
+  if (/404|latest\.yml|No published versions/i.test(msg)) return 'No release has been published yet.';
+  if (/ENOTFOUND|ETIMEDOUT|ECONNRESET|ECONNREFUSED|net::/i.test(msg)) return 'Couldn\'t reach GitHub. Check your connection.';
+  return 'Couldn\'t check for updates.';
+}
+
+function initUpdater() {
+  updateState.auto = readUpdatePrefs().auto !== false;
+  if (!IS_PACKAGED) return;
+  try {
+    ({ autoUpdater } = require('electron-updater'));
+  } catch (e) {
+    console.error('electron-updater unavailable:', e);
+    return;
+  }
+  updateState.supported = true;
+  autoUpdater.logger = { info: (m) => console.log('[update]', m), warn: (m) => console.warn('[update]', m), error: (m) => console.error('[update]', m), debug: () => {} };
+  autoUpdater.autoDownload = true;
+  autoUpdater.autoInstallOnAppQuit = true;
+  autoUpdater.on('checking-for-update', () => setUpdateState({ status: 'checking', error: null }));
+  autoUpdater.on('update-not-available', () => setUpdateState({ status: 'current', checkedAt: Date.now() }));
+  autoUpdater.on('update-available', (info) => setUpdateState({ status: 'downloading', available: info.version, progress: 0, checkedAt: Date.now() }));
+  autoUpdater.on('download-progress', (p) => setUpdateState({ progress: Math.round(p.percent || 0) }));
+  autoUpdater.on('update-downloaded', (info) => {
+    setUpdateState({ status: 'ready', available: info.version, progress: 100 });
+    notify(`Cipher ${info.version} is ready`, 'It installs the next time Cipher restarts. Restart now from the tray icon or Settings.');
+  });
+  autoUpdater.on('error', (err) => {
+    console.error('[update]', err);
+    setUpdateState({ status: 'error', error: updateErrorText(err), checkedAt: Date.now() });
+  });
+  scheduleUpdateChecks();
+}
+
+function scheduleUpdateChecks() {
+  clearInterval(updateTimer);
+  updateTimer = null;
+  if (!updateState.supported || !updateState.auto) return;
+  setTimeout(checkForUpdates, 15000); // let the backend and windows settle first
+  updateTimer = setInterval(checkForUpdates, UPDATE_INTERVAL_MS);
+}
+
+function checkForUpdates() {
+  if (!autoUpdater || ['checking', 'downloading', 'ready'].includes(updateState.status)) return updateState;
+  autoUpdater.checkForUpdates().catch(() => { /* reported through the 'error' event */ });
+  return updateState;
+}
+
+function installUpdate() {
+  if (!autoUpdater || updateState.status !== 'ready') return false;
+  app.isQuitting = true;
+  if (pythonProcess) pythonProcess.kill();
+  // Silent install into the same folder, then start the new version
+  autoUpdater.quitAndInstall(true, true);
+  return true;
+}
+
+function setAutoUpdate(enabled) {
+  updateState.auto = Boolean(enabled);
+  try { fs.writeFileSync(updatePrefsPath(), JSON.stringify({ auto: updateState.auto })); } catch (e) { /* best effort */ }
+  scheduleUpdateChecks();
+  setUpdateState({});
+  return updateState;
+}
+
+function updateTrayItems() {
+  if (!updateState.supported) return [];
+  if (updateState.status === 'ready') {
+    return [{ label: `Restart to update to ${updateState.available}`, click: () => installUpdate() }, { type: 'separator' }];
+  }
+  return [{ label: 'Check for updates', enabled: !['checking', 'downloading'].includes(updateState.status), click: () => checkForUpdates() }, { type: 'separator' }];
 }
 
 // ── STARTUP REGISTRY HELPERS ──
@@ -571,6 +673,10 @@ function registerIpc() {
     }
     return state;
   });
+  ipcMain.handle('update-get', () => updateState);
+  ipcMain.handle('update-check', () => checkForUpdates());
+  ipcMain.handle('update-install', () => installUpdate());
+  ipcMain.handle('update-set-auto', (_e, enabled) => setAutoUpdate(enabled));
   ipcMain.handle('popup-position-set', (_e, pos) => { popupPosition = String(pos || 'cursor'); return true; });
 
   ipcMain.handle('copy-secret', (_e, text, clearAfterMs = 30000) => {
@@ -624,6 +730,7 @@ async function onReady() {
   createMainWindow();
   initPopupWindow();
   createTray();
+  initUpdater();
   // Register the default immediately so the hotkey works while the backend boots
   applyHotkey(DEFAULT_HOTKEY);
   await loadSavedPopupConfig();

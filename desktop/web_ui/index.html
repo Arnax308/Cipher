@@ -351,6 +351,20 @@
           </div>
 
           <div class="settings-group">
+            <h2>Updates</h2>
+            <div class="card">
+              <div class="set-row">
+                <div><div class="set-title">Cipher <span id="app-version"></span></div><div class="hint" id="update-status">Checking…</div></div>
+                <button class="btn btn-sm" id="update-btn" data-action="update-check"><i data-icon="refresh"></i>Check now</button>
+              </div>
+              <div class="set-row" id="update-auto-row">
+                <div><div class="set-title">Update automatically</div><div class="hint">Looks for a new release on GitHub at launch and every few hours, downloads it in the background and installs it when Cipher restarts. Only the version number is checked; nothing from your vault is sent.</div></div>
+                <span class="switch"><input type="checkbox" id="set-auto-update"><span></span></span>
+              </div>
+            </div>
+          </div>
+
+          <div class="settings-group">
             <h2 class="tone-bad">Danger zone</h2>
             <div class="card danger-card">
               <div class="set-row">

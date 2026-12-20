@@ -1,11 +1,7 @@
 fastapi
 uvicorn
 cryptography
-flet
 keyboard
 pywinauto
 pydantic
-passlib
 requests
-pystray
-pillow

@@ -46,6 +46,7 @@ async function boot() {
   onUnauthorized = () => showLock('Your vault was locked.');
   bridge.on('vault-locked', () => showLock());
   bridge.on('hotkey-status', s => { state.hotkey = s; renderHotkey(); });
+  bridge.on('update-status', s => { state.update = s; renderUpdate(); });
   state.hotkey = await bridge.invoke('hotkey-get').catch(() => null);
   renderHotkey();
 
@@ -1936,6 +1937,47 @@ async function renderSettings() {
     `<button class="swatch ${k === accent ? 'active' : ''}" style="--sw:${a.hex}" data-action="set-accent" data-accent="${k}" title="${a.label}"></button>`).join('');
 
   renderHotkey();
+  state.update = await bridge.invoke('update-get').catch(() => null);
+  renderUpdate();
+}
+
+// Settings → Updates: what the auto-updater in the main process is doing
+function renderUpdate() {
+  const u = state.update;
+  const btn = $('#update-btn');
+  if (!btn) return;
+  $('#app-version').textContent = u?.version ? u.version : '';
+  const supported = !!u?.supported;
+  $('#update-auto-row').classList.toggle('hidden', !supported);
+  btn.classList.toggle('hidden', !supported);
+  if (!supported) {
+    $('#update-status').textContent = 'Running from source: update with git pull.';
+    return;
+  }
+  $('#set-auto-update').checked = !!u.auto;
+  const checked = u.checkedAt ? ` Checked ${timeAgoShort(u.checkedAt)}.` : '';
+  const text = {
+    idle: u.auto ? 'Checks for updates automatically.' : 'Automatic updates are off.',
+    checking: 'Checking for updates…',
+    current: `You're on the latest version.${checked}`,
+    downloading: `Downloading ${u.available}… ${u.progress || 0}%`,
+    ready: `Version ${u.available} is ready. It installs when Cipher restarts.`,
+    error: `${u.error || 'Couldn\'t check for updates.'}${checked}`
+  }[u.status] || '';
+  $('#update-status').textContent = text;
+  const ready = u.status === 'ready';
+  btn.dataset.action = ready ? 'update-install' : 'update-check';
+  btn.classList.toggle('btn-primary', ready);
+  btn.disabled = u.status === 'checking' || u.status === 'downloading';
+  btn.innerHTML = ready ? `${icon('refresh')}Restart and update` : `${icon('refresh')}Check now`;
+}
+
+function timeAgoShort(ms) {
+  const mins = Math.round((Date.now() - ms) / 60000);
+  if (mins < 1) return 'just now';
+  if (mins < 60) return `${mins} min ago`;
+  const hours = Math.round(mins / 60);
+  return hours < 24 ? `${hours} h ago` : `${Math.round(hours / 24)} d ago`;
 }
 
 async function saveSetting(body, message = 'Settings saved') {
@@ -2353,6 +2395,8 @@ const actions = {
   'breach-check': () => runBreachCheck(),
   'health-jump': (el) => $('#hs-' + el.dataset.target)?.scrollIntoView({ behavior: 'smooth', block: 'start' }),
   'open-change-master': () => openChangeMaster(),
+  'update-check': async () => { state.update = await bridge.invoke('update-check').catch(() => state.update); renderUpdate(); },
+  'update-install': () => bridge.invoke('update-install'),
 
   'log-filter': (el) => { state.logFilter = el.dataset.filter; renderActivity(); },
   'refresh-activity': () => loadActivity(),
@@ -2411,6 +2455,13 @@ function bindStatic() {
   $('#set-autolock-min').addEventListener('change', (e) => saveSetting({ auto_lock_minutes: Number(e.target.value) }, 'Auto-lock timer updated'));
   $('#set-popup-pos').addEventListener('change', async (e) => {
     if (await saveSetting({ popup_position: e.target.value }, 'Popup position updated')) bridge.invoke('popup-position-set', e.target.value).catch(() => {});
+  });
+  $('#set-auto-update').addEventListener('change', async (e) => {
+    const s = await bridge.invoke('update-set-auto', e.target.checked).catch(() => null);
+    if (!s) return;
+    state.update = s;
+    renderUpdate();
+    toast(s.auto ? 'Cipher will update itself' : 'Automatic updates are off');
   });
   $('#set-startup').addEventListener('change', async (e) => {
     const enabled = await bridge.invoke('set-startup-setting', e.target.checked).catch(() => null);

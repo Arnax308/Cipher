@@ -22,11 +22,19 @@ Your vault never touches the cloud. It's just you, AES-256-GCM encryption, and s
 - 🎨 **Themes**: Dark, light or follow Windows, with a choice of accent colours.
 
 ## 📦 Install
-Grab `Cipher-Setup-<version>.exe` (build it with the steps below) and run it. It installs per user (no admin), adds Start menu and desktop shortcuts, and needs no Python: the backend is bundled. Your vault lives in `%APPDATA%\Cipher\data` and stays put if you uninstall. With "Start with Windows" on, Cipher starts straight into the tray, no console window.
+Grab `Cipher-Setup-<version>.exe` from the [Releases page](https://github.com/Arnax308/Cipher/releases/latest) and run it. It installs per user (no admin), adds Start menu and desktop shortcuts, and needs no Python: the backend is bundled. Your vault lives in `%APPDATA%\Cipher\data` and stays put if you uninstall. With "Start with Windows" on, Cipher starts straight into the tray, no console window.
+
+**Updates are automatic.** The installed app checks the Releases page at launch and every 6 hours, downloads a new version in the background and installs it the next time Cipher restarts (or right away: Settings → Updates → Restart and update, or the tray menu). Only the version number is fetched from GitHub; nothing from your vault leaves the machine. You can turn automatic checks off in Settings → Updates.
 
 Moving from a copy you ran from source? Quit it first (tray icon → Quit Cipher). If its "Start with Windows" was on, the installed app finds that copy's `vault.db` and copies it over on first launch (the original is left alone), then takes over the startup entry. Otherwise copy `desktop\vault.db` into `%APPDATA%\Cipher\data\` yourself before the first launch.
 
-To build the installer:
+### Publishing a release
+1. Bump `"version"` in `desktop/package.json` (say `1.0.1`) and commit it.
+2. Tag and push: `git tag v1.0.1` then `git push origin main v1.0.1`.
+
+The [Release workflow](.github/workflows/release.yml) builds the installer on GitHub and publishes it with `latest.yml`, which installed copies read to update themselves. The tag must match the version in `package.json`, or the workflow stops.
+
+To build the installer locally:
 ```powershell
 powershell -ExecutionPolicy Bypass -File desktop\build_installer.ps1
 ```

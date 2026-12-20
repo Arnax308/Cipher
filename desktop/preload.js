@@ -5,9 +5,10 @@ const { contextBridge, ipcRenderer } = require('electron');
 const INVOKE_CHANNELS = new Set([
   'get-startup-setting', 'set-startup-setting',
   'hotkey-get', 'hotkey-suspend', 'hotkey-resume', 'hotkey-set', 'popup-position-set',
-  'copy-secret', 'popup-close', 'open-main', 'lock-all', 'autotype'
+  'copy-secret', 'popup-close', 'open-main', 'lock-all', 'autotype',
+  'update-get', 'update-check', 'update-install', 'update-set-auto'
 ]);
-const EVENT_CHANNELS = new Set(['popup-shown', 'popup-hidden', 'popup-error', 'hotkey-status', 'vault-locked']);
+const EVENT_CHANNELS = new Set(['popup-shown', 'popup-hidden', 'popup-error', 'hotkey-status', 'vault-locked', 'update-status']);
 
 contextBridge.exposeInMainWorld('valtr', {
   invoke(channel, ...args) {

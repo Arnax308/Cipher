@@ -29,7 +29,13 @@
       "assets/**/*"
     ],
     "extraResources": [
-      { "from": "build/backend/cipher-backend", "to": "backend" }
+      {
+        "from": "build/backend/cipher-backend",
+        "to": "backend"
+      }
+    ],
+    "publish": [
+      { "provider": "github", "owner": "Arnax308", "repo": "Cipher", "releaseType": "release" }
     ],
     "win": {
       "target": "nsis",
@@ -51,5 +57,8 @@
       "include": "installer.nsh",
       "artifactName": "Cipher-Setup-${version}.${ext}"
     }
+  },
+  "dependencies": {
+    "electron-updater": "^6.8.11"
   }
 }
