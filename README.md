@@ -35,8 +35,8 @@ It bundles the backend with PyInstaller (`desktop/cipher-backend.spec`), then pa
 ## 🚀 Run from source
 First off, clone the repo and get your environment sorted:
 ```bash
-git clone https://github.com/Arnax308/Password-Manager-ML.git
-cd Password-Manager-ML
+git clone https://github.com/Arnax308/Cipher.git
+cd Cipher
 pip install -r desktop/requirements.txt
 ```
 
