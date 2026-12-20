@@ -2,7 +2,7 @@
 #   1. set "version" in desktop/package.json (e.g. 1.0.1) and commit it
 #   2. git tag v1.0.1 && git push origin v1.0.1
 # The release gets the installer, its blockmap and latest.yml; installed copies of Cipher read
-# latest.yml and update themselves.
+# latest.yml and update themselves. Pushing an existing tag again rebuilds that release's files.
 name: Release
 
 on:
@@ -46,8 +46,29 @@ jobs:
           python -m pip install -r requirements.txt pyinstaller
           npm ci
 
-      - name: Build and publish the installer
+      - name: Build the installer
+        shell: pwsh
+        run: ./build_installer.ps1
+
+      - name: Publish the release
         shell: pwsh
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
-        run: ./build_installer.ps1 -Publish
+        run: |
+          $tag = '${{ github.ref_name }}'
+          $files = @(Get-ChildItem dist/Cipher-Setup-*.exe, dist/Cipher-Setup-*.exe.blockmap, dist/latest.yml | ForEach-Object FullName)
+          if ($files.Count -ne 3) { throw "Expected the installer, its blockmap and latest.yml in dist; found: $($files -join ', ')" }
+          gh release view $tag --repo $env:GITHUB_REPOSITORY *> $null
+          if ($LASTEXITCODE -eq 0) {
+            gh release upload $tag @files --clobber --repo $env:GITHUB_REPOSITORY
+          } else {
+            gh release create $tag @files --title $tag.TrimStart('v') --generate-notes --repo $env:GITHUB_REPOSITORY
+          }
+          if ($LASTEXITCODE -ne 0) { throw 'Publishing the release failed' }
+          # Installed copies need all three files: fail the run if any didn't make it
+          $names = (gh release view $tag --json assets --repo $env:GITHUB_REPOSITORY | ConvertFrom-Json).assets.name
+          foreach ($f in $files) {
+            $name = Split-Path $f -Leaf
+            if ($name -notin $names) { throw "$name is missing from the release" }
+          }
+          Write-Host "Published $tag with: $($names -join ', ')"

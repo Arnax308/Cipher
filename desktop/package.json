@@ -35,7 +35,7 @@
       }
     ],
     "publish": [
-      { "provider": "github", "owner": "Arnax308", "repo": "Cipher", "releaseType": "release" }
+      { "provider": "github", "owner": "Arnax308", "repo": "Cipher" }
     ],
     "win": {
       "target": "nsis",

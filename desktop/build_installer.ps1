@@ -2,8 +2,7 @@
 #   1. bundles the Python backend into build\backend\cipher-backend (PyInstaller)
 #   2. packages Electron and the backend into an NSIS setup exe (electron-builder)
 # Run from anywhere:  powershell -ExecutionPolicy Bypass -File desktop\build_installer.ps1
-# -Publish also uploads it as a GitHub release (needs GH_TOKEN); the release workflow does this.
-param([switch]$Publish)
+# The release workflow (.github/workflows/release.yml) runs this, then uploads the files with gh.
 $ErrorActionPreference = 'Stop'
 Set-Location $PSScriptRoot
 
@@ -24,8 +23,9 @@ if ($LASTEXITCODE -ne 0) { throw 'Backend build failed' }
 if (-not (Test-Path node_modules\.bin\electron-builder.cmd)) { npm install; if ($LASTEXITCODE -ne 0) { throw 'npm install failed' } }
 
 Write-Host 'Packaging the installer...'
-# Installed copies update themselves from the release's latest.yml (electron-updater)
-npx electron-builder --win nsis --publish $(if ($Publish) { 'always' } else { 'never' })
+# Also writes latest.yml and the .blockmap, which installed copies read to update themselves.
+# Publishing is left to the workflow: electron-builder's own GitHub upload lost the blockmap.
+npx electron-builder --win nsis --publish never
 if ($LASTEXITCODE -ne 0) { throw 'Installer build failed' }
 
 Get-ChildItem dist\Cipher-Setup-*.exe | ForEach-Object { Write-Host "Built $($_.FullName)" }
